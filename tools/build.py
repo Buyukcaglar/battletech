@@ -18,6 +18,9 @@ TP = os.path.join(ROOT, 'third_party')
 WARN = ['-Wall', '-Wextra', '-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable']
 
 
+progress = None                                     # tools/setup.py: a function(done, all) for each compiled file
+
+
 def tool(name):
     hit = glob.glob(os.path.join(EXT, 'llvm-mingw-*', 'bin', name + '.exe'))
     if not hit:
@@ -61,7 +64,9 @@ def compile_all(jobs):
         return src, r
     bad = False
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as ex:
-        for res in ex.map(one, jobs):
+        for i, res in enumerate(ex.map(one, jobs)):
+            if progress:
+                progress(i + 1, len(jobs))
             if res and (res[1].returncode or res[1].stderr):
                 print(res[1].stderr[:4000])
                 bad |= res[1].returncode != 0
@@ -76,7 +81,7 @@ def musashi():
         os.makedirs(out, exist_ok=True)
         exe = os.path.join(out, 'm68kmake.exe')
         run([tool('clang'), '-w', '-O1', '-o', exe, os.path.join(TP, 'musashi', 'm68kmake.c')])
-        subprocess.run([exe, out, os.path.join(TP, 'musashi', 'm68k_in.c')], check=True, capture_output=True)
+        subprocess.run([exe, '.', os.path.relpath(os.path.join(TP, 'musashi', 'm68k_in.c'), out)], cwd=out, check=True, capture_output=True)
     return out
 
 
@@ -169,7 +174,8 @@ def dos_game(game, path):
                 os.makedirs(gen, exist_ok=True)
                 with open(prog, 'wb') as f:
                     f.write(strike_dat.unpack(data, off)[0])
-        run([sys.executable, os.path.join(ROOT, 'tools', 'x86', 'gen.py'), prog, gen, '--seeds', seeds])
+        run([sys.executable, os.path.join(ROOT, 'tools', 'x86', 'gen.py'), prog, gen, '--seeds', seeds],
+            env={**os.environ, 'PYTHONPATH': os.path.join(EXT, 'capstone')})
     inc = ['-I' + os.path.join(ROOT, 'src', 'dos'), '-I' + os.path.join(ROOT, 'src', 'host')]
     o = os.path.join(B, 'obj', game)
     jobs = [(s, os.path.join(o, os.path.basename(s)[:-2] + '.o'), ['-O2', '-w'] + inc) for s in sorted(glob.glob(os.path.join(gen, '*.c')))]
@@ -191,16 +197,17 @@ def font_job(face, name, obj):
 
 
 def icon_object(game):
-    """yours, if there is one: assets/GAME.ico (desert.ico for desert-gen, too), else assets/icon.ico"""
+    """The icon: yours, if there is one: assets/GAME.ico (desert.ico for desert-gen, too), else assets/icon.ico. And the
+    manifest: file names are UTF-8 for fopen(), so that folders of any name work."""
     icon = [f for f in (os.path.join(ROOT, 'assets', n + '.ico') for n in (game.split('-')[0], 'icon')) if os.path.exists(f)]
-    if not icon:
-        return []
-    icon = icon[0]
     rc, res = (os.path.join(B, 'obj', 'host', 'icon-%s.%s' % (game, e)) for e in ('rc', 'o'))
     os.makedirs(os.path.dirname(rc), exist_ok=True)
     with open(rc, 'w', encoding='utf-8') as f:
-        f.write('1 ICON "%s"\n' % icon.replace('\\', '/'))
-    run([tool('x86_64-w64-mingw32-windres'), rc, '-o', res])
+        f.write(('1 ICON "%s.ico"\n' % game if icon else '') + '1 24 "app.manifest"\n')
+    shutil.copy2(os.path.join(ROOT, 'src', 'host', 'app.manifest'), os.path.dirname(rc))
+    if icon:
+        shutil.copy2(icon[0], os.path.join(os.path.dirname(rc), game + '.ico'))
+    run([tool('x86_64-w64-mingw32-windres'), os.path.basename(rc), '-o', os.path.basename(res)], cwd=os.path.dirname(rc))   # no path of its own: it may have any letters
     return [res]
 
 

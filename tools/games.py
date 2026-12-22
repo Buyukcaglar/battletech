@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The games the project knows: which file each is made from, found by its SHA-1 wherever it lies."""
-import hashlib, os, sys
+import hashlib, os, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'x86'))
@@ -26,15 +26,17 @@ def data_file(path, name):
 
 
 def find(folders):
-    """{id: path} of the known files below the folders; for a DOS game a CD image, or a folder with the CD's files."""
+    """{id: path} of the known files below the folders (a file is looked at itself); for a DOS game a CD image, or a folder with the CD's files."""
     want = {GAMES[g][4]: g for g in GAMES}
     sizes = {GAMES[g][3] for g in GAMES if GAMES[g][0] == 'genesis'}
     data = [GAMES[g][3] for g in GAMES if GAMES[g][0] == 'dos']
     out = {}
     for folder in folders:
-        for d, _, files in os.walk(folder):
+        for d, _, files in [(os.path.dirname(folder), [], [os.path.basename(folder)])] if os.path.isfile(folder) else os.walk(folder):
             for f in sorted(files):
                 p = os.path.join(d, f)
+                if not os.path.isfile(p):
+                    continue
                 if f.upper() in data:
                     with open(p, 'rb') as h:
                         g = want.get(hashlib.sha1(h.read()).hexdigest())
@@ -46,7 +48,10 @@ def find(folders):
                     if g:
                         out.setdefault(g, p)
                 elif f.lower().endswith(IMAGES) and os.path.getsize(p) > 20 << 20:
-                    image = iso.Image(p)
+                    try:
+                        image = iso.Image(p)
+                    except (OSError, IndexError, struct.error):
+                        continue
                     for n in data:
                         g = want.get(hashlib.sha1(image.file(n)).hexdigest()) if n in image.files else None
                         if g:
