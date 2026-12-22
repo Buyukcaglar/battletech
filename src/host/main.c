@@ -1,0 +1,667 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* main.c - a game in a window: picture, sound, keyboard and game controllers; the machine it runs on is behind machine.h.
+ *
+ * Usage: GAME.exe [FILE] [--fullscreen] [--crt 0|1|2] [--shape tv|square] [--integer] [--scale N] [--size WxH] [--mute]
+ *                 [--wide 0|1] [--smooth 0|1] [--zoom STEPS]
+ *                 [--input LIST --shot FRAME:FILE --exit FRAME --poke FRAME:ADDR:WORD --vpad --key FRAME:NAME,Alt+NAME,@X:Y,#BUTTON..]   (these are for tests)
+ *        GAME.exe --check | --find PATH | --cover FILE   (no window, the answer is the exit code, 0 good)
+ * FILE: the cartridge, or the folder of a DOS game. Without it: the path in GAME.rom beside the program, else what lies
+ * there. Settings changed by key are kept in GAME.ini there.
+ *
+ * Keys and controller buttons: input.c; F1 shows and changes them. */
+#define SDL_MAIN_HANDLED
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0a00
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "input.h"
+#include "machine.h"
+#include "note.h"
+#include "options.h"
+#include "pad.h"
+#include "video.h"
+#include "view.h"
+
+#define PIXEL_SHAPE ((4.0 / 3.0) / ((double)mach.w / mach.h))          /* width of a pixel by its height on the real screen */
+
+static VideoOptions opt = {CRT_OFF, true, false};
+static SDL_Gamepad *pads[2];
+static char base[1024];
+
+static void ini_path(char *p, size_t n, const char *ext) { snprintf(p, n, "%s%s%s", base, game_id, ext); }
+
+int mach_canvas;
+static bool start_full;
+static int scale = 3;
+static void settings(bool save)
+{
+    char p[1200];
+    Options o = {opt, view_opt, start_full, mach_canvas, scale};
+    ini_path(p, sizeof p, ".ini");
+    if (save) { options_save(p, &o); return; }
+    options_load(p, &o);
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; scale = o.scale;
+}
+
+static bool helping;
+static float screen_hz;
+
+static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
+
+static SDL_Window *win;
+
+enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_COUNT };   /* the settings in the panel */
+static int chosen, page;
+
+/* the page of the controls: the actions the game reads, then the stick and the defaults */
+static int bind_row[ACT_COUNT + 2], bind_rows;
+enum { BIND_STICK = ACT_COUNT, BIND_RESET };
+
+static bool full(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+static void help_controls(void)
+{
+    static const char *const stick[STICK_COUNT] = {"Off", "Left stick", "Right stick"};
+    static char caps[ACT_COUNT][2][48];
+    NoteRow rows[ACT_COUNT + 2] = {0};
+    const char *about;
+    int i, wait = input_waiting();
+    bind_rows = 0;
+    for (i = 0; i < ACT_COUNT + 2; i++) if (i >= ACT_PANEL || input_label(i)) bind_row[bind_rows++] = i;
+    if (chosen >= bind_rows) chosen = bind_rows - 1;
+    for (i = 0; i < bind_rows; i++) {
+        int a = bind_row[i];
+        if (a == BIND_STICK) rows[i] = (NoteRow){.label = "Directions also by", .value = stick[input_stick], .kind = NOTE_CHOICE};
+        else if (a == BIND_RESET) rows[i] = (NoteRow){.label = "Back to the defaults", .kind = NOTE_DO};
+        else {
+            input_names(a, pads[0], caps[a][0], caps[a][1], sizeof caps[a][0]);
+            rows[i] = (NoteRow){.keys = caps[a][0], .label = input_label(a), .kind = NOTE_BIND, .pad = caps[a][1], .wait = a == wait};
+        }
+    }
+    i = bind_row[chosen];
+    if (wait >= 0) about = wait == ACT_PANEL ? "Press a button of the controller.\nEsc: leave it as it is." :
+                           "A key or button in use elsewhere changes places.\nEsc: leave it as it is.";
+    else if (i == BIND_STICK) about = "This stick works as a second direction pad.";
+    else if (i == BIND_RESET) about = "Enter: keys and buttons of this game as they were\nat first.";
+    else if (*input_about(i)) about = input_about(i);
+    else if (*mach.notes[0]) about = mach.notes[pads[0] ? 1 : 0];
+    else about = pads[0] ? "" : "No controller is connected: the names here are\nthose of an Xbox controller.";
+    note_panel(game_title, 1, rows, bind_rows, chosen, about);
+}
+
+/* the last one is only for games that know the Sound Canvas */
+static int setting_rows(void) { return mach.roland ? ROW_COUNT : ROW_CANVAS; }
+
+static void help(void)
+{
+    static const char *const about[ROW_COUNT] = {
+        "Shows more of the map at the sides,\ninstead of black bars.",
+        "Draws steps between the game's pictures, so that\nflying and scrolling look smoother.",
+        "Off, the lines of a television, or a full picture tube\nwith mask, glow and curved glass.",
+        "",
+        "Enlarges by 2, 3, 4... only: all pixels are equally\nlarge, but the picture may not fill the window.",
+        "Also Ctrl with + and \xe2\x80\x93. Below 100% more of the map\nis visible. Enter here goes back to 100%.",
+        "Borderless, at the size of the desktop.",
+        "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program."};
+    static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
+    const bool world = scene_exists;
+    const NoteRow rows[] = {
+        {"F6", "Widescreen", NULL, NOTE_SWITCH, view_opt.wide, !world, NULL, false},
+        {"F7", "Smooth motion", NULL, NOTE_SWITCH, view_opt.smooth, !world, NULL, false},
+        {"F8", "CRT filter", crt_name[opt.crt], NOTE_CHOICE, false, false, NULL, false},
+        {"F9", "Picture shape", opt.tv_shape ? "Television" : "Square pixels", NOTE_CHOICE, false, false, NULL, false},
+        {"F10", "Integer scaling", NULL, NOTE_SWITCH, opt.integer, false, NULL, false},
+        {"Mouse\xc2\xa0wheel", "Zoom", zoom_text(), NOTE_CHOICE, false, !world, NULL, false},
+        {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
+        {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false}};
+    char t[200];
+    if (page) { help_controls(); return; }
+    snprintf(t, sizeof t, "%s", about[chosen]);
+    if (chosen == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
+    if (chosen == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
+        snprintf(t, sizeof t, "Draws steps between the game's pictures.\nHardly visible here: this screen has only %.0f Hz.", screen_hz);
+    note_panel(game_title, 0, rows, setting_rows(), chosen, t);
+}
+
+/* tells what a key has done; with the panel open, that shows it */
+static void announce(const char *what, const char *state)
+{
+    char t[200];
+    if (helping) { help(); return; }
+    snprintf(t, sizeof t, "%s: %s", what, state);
+    note_show(t, 2.5);
+}
+
+/* changes a setting: dir 1 the next value, -1 the one before, 0 chosen by Enter or click */
+static void change(int which, int dir)
+{
+    static const char *const none = "not in this game yet";
+    char t[100];
+    if (!page) chosen = which;
+    switch (which) {
+    case ROW_WIDE:
+        if (scene_exists) view_opt.wide = !view_opt.wide;
+        announce("Widescreen", !scene_exists ? none : view_opt.wide ? "on" : "off");
+        break;
+    case ROW_SMOOTH:
+        if (scene_exists) view_opt.smooth = !view_opt.smooth;
+        snprintf(t, sizeof t, "on (hardly visible at this screen's %.0f Hz)", screen_hz);
+        announce("Smooth motion", !scene_exists ? none : !view_opt.smooth ? "off" : screen_hz > 0 && screen_hz < 70 ? t : "on");
+        break;
+    case ROW_CRT:
+        opt.crt = (opt.crt + (dir < 0 ? CRT_COUNT - 1 : 1)) % CRT_COUNT;
+        announce("CRT filter", crt_name[opt.crt]);
+        break;
+    case ROW_SHAPE:
+        opt.tv_shape = !opt.tv_shape;
+        announce("Picture shape", opt.tv_shape ? "television" : "square pixels");
+        break;
+    case ROW_INTEGER:
+        opt.integer = !opt.integer;
+        announce("Integer scaling", opt.integer ? "on" : "off");
+        break;
+    case ROW_ZOOM:                                          /* 0: back to the game's own size */
+        if (scene_exists) view_opt.zoom = dir ? SDL_clamp(view_opt.zoom - dir, VIEW_ZOOM_IN, VIEW_ZOOM_OUT) : 0;
+        announce("Zoom", scene_exists ? zoom_text() : none);
+        break;
+    case ROW_FULL:                                          /* no mode is set: borderless, as large as the desktop */
+        SDL_SetWindowFullscreenMode(win, NULL);
+        start_full = !full();
+        if (!SDL_SetWindowFullscreen(win, start_full)) announce("Full screen", SDL_GetError());
+        break;                                              /* the panel follows by the window's event */
+    case ROW_CANVAS:
+        mach_canvas = (mach_canvas + (dir < 0 ? 2 : 1)) % 3;
+        help();
+        break;
+    }
+    settings(true);
+}
+
+static void panel(bool open)
+{
+    helping = open;
+    if (open) help();
+    else { note_panel_close(); input_rest(); }
+}
+
+static void turn_page(int to)
+{
+    if (to == page) return;
+    page = to;
+    chosen = 0;
+    help();
+}
+
+/* an arrow on the chosen row (dir), or Enter or a click (0) */
+static void act(int dir)
+{
+    int i;
+    if (!page) { change(chosen, dir); return; }
+    i = bind_row[chosen];
+    if (i == BIND_STICK) { input_stick = (input_stick + (dir < 0 ? STICK_COUNT - 1 : 1)) % STICK_COUNT; settings(true); }
+    else if (dir) return;
+    else if (i == BIND_RESET) { input_defaults(); settings(true); }
+    else input_wait(i, pads, 2);
+    help();
+}
+
+static void step(int by)
+{
+    int n = page ? bind_rows : setting_rows();
+    chosen = (chosen + n + by) % n;
+    help();
+}
+
+/* A controller in the panel: direction pad or left stick, A (south) does, B (east) closes, the shoulders turn the page */
+static void panel_pad(const SDL_Event *e)
+{
+    static int held;                                        /* the stick's last direction */
+    if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+        int d = e->gaxis.value < -20000 ? -1 : e->gaxis.value > 20000 ? 1 : SDL_abs(e->gaxis.value) < 10000 ? 0 : held;
+        if (d && d != held) step(d);
+        held = d;
+    }
+    if (e->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return;
+    switch (e->gbutton.button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: step(-1); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: step(1); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: act(-1); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: act(1); break;
+    case SDL_GAMEPAD_BUTTON_SOUTH: act(0); break;
+    case SDL_GAMEPAD_BUTTON_EAST: panel(false); break;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: turn_page(0); break;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: turn_page(1); break;
+    default: break;
+    }
+}
+
+/* the world, or the game's own picture, `ahead` frames after the last one */
+static void show(double ahead, int win_w, int win_h)
+{
+    static uint32_t px[VIEW_MAX_W * VIEW_MAX_H];
+    int w, h, k;
+    const uint32_t *p;
+    int pitch, h0;
+    view_shape((double)win_w / win_h / (opt.tv_shape ? PIXEL_SHAPE : 1));
+    if (!view_draw(ahead, win_h, px, VIEW_MAX_W, &w, &h, &k)) {
+        video_overlay(NULL, 0, 0);
+        p = mach_picture(&pitch, &w, &h);
+        video_picture(p, pitch, w, h, 1, false);
+        return;
+    }
+    p = mach_overlay(&h0);
+    video_overlay(p, 320, h0);
+    video_picture(px, VIEW_MAX_W, w, h, k, true);
+}
+
+static int fail(const char *what)
+{
+    fprintf(stderr, "%s\n", what);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, game_title, what, NULL);
+    return 1;
+}
+
+/* Sound goes to the device through a reserve, so that a late picture leaves no gap. Its size is kept by playing a
+ * little (at most 0.5%) faster or slower; after a gap it grows. */
+static SDL_AudioStream *audio;
+static double reserve = 0.06;                               /* seconds */
+static unsigned gaps, sound_frames;
+
+static void sound(void)
+{
+    static int16_t s[4096], none[16384];
+    int n, have = audio ? SDL_GetAudioStreamQueued(audio) / 4 : 0, want = (int)(reserve * mach.rate);
+    if (audio && have == 0) {
+        if (sound_frames) { gaps++; if (reserve < 0.15) reserve += 0.02; want = (int)(reserve * mach.rate); }
+        SDL_PutAudioStreamData(audio, none, SDL_min(want, (int)SDL_arraysize(none) / 2) * 4);
+    }
+    if (audio) SDL_SetAudioStreamFrequencyRatio(audio, (float)(1 + SDL_clamp((double)(have - want) / want, -1, 1) * 0.005));
+    while ((n = mach_audio(s, 2048)) > 0) if (audio && have < want * 4) SDL_PutAudioStreamData(audio, s, n * 4);
+    sound_frames++;
+}
+
+static uint16_t script(const char *s, uint32_t frame)       /* FRAME:BUTTONS[:HOLD],... as the headless runner's */
+{
+    static const char k[] = "UDLRBCASZYXM";
+    uint16_t b = 0;
+    while (s && *s) {
+        char *e;
+        uint32_t from = (uint32_t)strtoul(s, &e, 10), hold = 6;
+        uint16_t v = 0;
+        if (*e == ':') e++;
+        for (; *e && *e != ':' && *e != ','; e++) { const char *q = strchr(k, *e); if (q) v |= (uint16_t)(1 << (q - k)); }
+        if (*e == ':') hold = (uint32_t)strtoul(e + 1, &e, 10);
+        if (frame >= from && frame < from + hold) b |= v;
+        s = *e == ',' ? e + 1 : NULL;
+    }
+    return b;
+}
+
+/* a key that is none of ours goes to the game, for games that read the whole keyboard */
+static void game_key(const SDL_KeyboardEvent *k)
+{
+    SDL_Scancode c = k->scancode;
+    bool shift = k->mod & SDL_KMOD_SHIFT;
+    if (k->down) {
+        if (helping || (k->mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) || ((k->mod & SDL_KMOD_ALT) && c == SDL_SCANCODE_RETURN)) return;
+        if (!shift && input_reserved(c) && !mach_menu()) return;
+    }
+    mach_key(c, k->down);
+}
+
+/* ---- for other programs, and the first start ---- */
+typedef struct { char at[2048]; int depth; bool ok; } Search;
+static SDL_EnumerationResult SDLCALL search(void *ud, const char *dir, const char *name)
+{
+    Search *q = ud;
+    SDL_PathInfo pi;
+    char p[2048];
+    snprintf(p, sizeof p, "%s%s", dir, name);               /* dir ends with a separator */
+    if (mach_accepts(p)) { snprintf(q->at, sizeof q->at, "%s", p); q->ok = true; }
+    else if (q->depth > 0 && *name != '.' && *name != '$' && SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) {
+        q->depth--;
+        SDL_EnumerateDirectory(p, search, q);
+        q->depth++;
+    }
+    return q->ok ? SDL_ENUM_SUCCESS : SDL_ENUM_CONTINUE;
+}
+/* the game's file at path, or in that folder and those in it; found: its path is in `at` */
+static bool find(const char *path, int depth, char *at, size_t size)
+{
+    static Search q;
+    q.ok = mach_accepts(path);
+    q.depth = depth;
+    if (q.ok) snprintf(q.at, sizeof q.at, "%s", path);
+    else SDL_EnumerateDirectory(path, search, &q);
+    if (q.ok) snprintf(at, size, "%s", q.at);
+    return q.ok;
+}
+
+static int check(const char *rom)
+{
+    char at[2048];
+    return (rom && find(rom, 0, at, sizeof at)) || find(base, 0, at, sizeof at) ? 0 : 1;
+}
+
+static int find_file(const char *path)
+{
+    char at[2048], dir[2048], ini[1200], *end;
+    FILE *f;
+    snprintf(dir, sizeof dir, "%s", path);
+    if (!find(dir, 4, at, sizeof at)) {                     /* a file of a DOS game's folder: the folder is meant */
+        end = SDL_max(strrchr(dir, '/'), strrchr(dir, '\\'));
+        if (!end || !SDL_strcasestr(end, ".dat")) return 1;
+        *end = 0;
+        if (!find(dir, 0, at, sizeof at)) return 1;
+    }
+    ini_path(ini, sizeof ini, ".rom");
+    if (!(f = fopen(ini, "w"))) return 2;
+    fprintf(f, "%s\n", at);
+    return fclose(f) ? 2 : 0;
+}
+
+/* what GAME.rom says */
+static const char *saved_file(void)
+{
+    static char line[2048];
+    char path[1200];
+    FILE *f;
+    ini_path(path, sizeof path, ".rom");
+    if (!(f = fopen(path, "r"))) return NULL;
+    if (!fgets(line, sizeof line, f)) line[0] = 0;
+    fclose(f);
+    line[strcspn(line, "\r\n")] = 0;
+    return line[0] ? line : NULL;
+}
+
+/* ---- the first start: the game's file is not there, so the player shows it */
+static SDL_AtomicInt picked;                                /* 1: `pick` is a path, 2: none was chosen */
+static char pick[2048];
+
+static void SDLCALL on_pick(void *ud, const char *const *files, int filter)
+{
+    (void)ud; (void)filter;
+    if (files && files[0]) snprintf(pick, sizeof pick, "%s", files[0]);
+    SDL_SetAtomicInt(&picked, files && files[0] ? 1 : 2);
+}
+
+/* true: GAME.rom names the file now */
+static bool ask_for_file(void)
+{
+    enum { QUIT, FOLDER, FILE_ };
+    static const SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, QUIT, "Quit"},
+        {0, FOLDER, "Search a folder..."},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, FILE_, "Choose the file..."}};
+    static const SDL_DialogFileFilter kinds[] = {{"Game files", "bin;iso;img;md;gen;smd;dat"}, {"All files", "*"}};
+    const char *first = "";
+    char text[1024];
+    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    for (;;) {
+        SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, NULL, game_title, text, SDL_arraysize(buttons), buttons, NULL};
+        int b = QUIT, r;
+        snprintf(text, sizeof text, "%s%s needs your own copy of the game: %s\n\nWhere is it? You are asked only once.", first, game_title, mach.file);
+        if (!SDL_ShowMessageBox(&box, &b) || (b != FOLDER && b != FILE_)) return false;
+        SDL_SetAtomicInt(&picked, 0);
+        if (b == FILE_) SDL_ShowOpenFileDialog(on_pick, NULL, NULL, kinds, 2, NULL, false);
+        else SDL_ShowOpenFolderDialog(on_pick, NULL, NULL, NULL, false);
+        while (!SDL_GetAtomicInt(&picked)) { SDL_PumpEvents(); SDL_Delay(20); }
+        first = "";
+        if (SDL_GetAtomicInt(&picked) == 2) continue;
+        r = find_file(pick);
+        if (!r) return true;
+        first = r == 2 ? "The choice could not be saved: the program's folder must allow writing.\n\n" :
+                b == FILE_ ? "That is not the version of the game this program was made from.\n\n" : "The game was not found in that folder.\n\n";
+    }
+}
+
+/* the game's title picture, for its card: from the player's own copy, so it is made there */
+static int cover(const char *to)
+{
+    static const struct { const char *id; uint32_t press, at; } title[] = {
+        {"desert", 0, 2000}, {"jungle", 0, 2100}, {"urban", 0, 2700}, {"battletech", 1250, 1800}, {"desert-gen", 0, 1700}, {"jungle-gen", 0, 1900}};
+    static int16_t s[4096];
+    uint32_t press = 0, at = 1800;
+    SDL_Surface *pic;
+    size_t i;
+    int w, h, pitch;
+    const uint32_t *p;
+    for (i = 0; i < SDL_arraysize(title); i++) if (!strcmp(title[i].id, game_id)) { press = title[i].press; at = title[i].at; }
+    while (mach_frame_no() < at) {
+        const uint32_t n = mach_frame_no();
+        if (!mach_frame(press && n >= press && n < press + 6 ? PAD_START : 0, 0)) return 1;
+        while (mach_audio(s, 2048) > 0) { }
+    }
+    p = mach_picture(&pitch, &w, &h);
+    pic = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_XRGB8888, (void *)(uintptr_t)p, pitch * 4);
+    return pic && SDL_SaveBMP(pic, to) ? 0 : 1;
+}
+
+int main(int argc, char **argv)
+{
+    const char *rom = NULL, *input = NULL, *shot = NULL, *cover_to = NULL;
+    bool checking = false;
+    uint32_t shot_at = 0, exit_at = 0;
+    uint32_t let_go_at = 0;                                 /* a test's key goes up again */
+    SDL_Event let_go;
+    unsigned poke_at = 0, poke_a = 0, poke_v = 0;
+    int i, size_w = 0, size_h = 0;
+    bool want_vpad = false, mute = false, run = true, pause = false;
+    const char *key[16];
+    uint32_t key_at[16], keys = 0, j;
+    SDL_Joystick *vpad = NULL;
+    unsigned was_pad = 0;
+    uint16_t p0, p1;
+    int hold[SDL_GAMEPAD_BUTTON_COUNT] = {0}, pull = 0;
+    const char *wrong;
+    Uint64 t0;
+    double owed = 0;
+    float was_hz = 0;
+    SDL_SetMainReady();
+    snprintf(base, sizeof base, "%s", SDL_GetBasePath() ? SDL_GetBasePath() : "");
+    input_init(game_id);
+    settings(false);
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
+        if (a[0] != '-') rom = a;
+        else if (!strcmp(a, "--fullscreen")) start_full = true;
+        else if (!strcmp(a, "--check")) checking = true;
+        else if (!strcmp(a, "--find")) return find_file(v);
+        else if (!strcmp(a, "--cover")) { cover_to = v; i++; }
+        else if (!strcmp(a, "--integer")) opt.integer = true;
+        else if (!strcmp(a, "--mute")) mute = true;
+        else if (!strcmp(a, "--crt")) { opt.crt = SDL_clamp(atoi(v), 0, CRT_COUNT - 1); i++; }
+        else if (!strcmp(a, "--shape")) { opt.tv_shape = strcmp(v, "square") != 0; i++; }
+        else if (!strcmp(a, "--scale")) { scale = SDL_clamp(atoi(v), SCALE_MIN, SCALE_MAX); i++; }
+        else if (!strcmp(a, "--wide")) { view_opt.wide = atoi(v) != 0; i++; }
+        else if (!strcmp(a, "--smooth")) { view_opt.smooth = atoi(v) != 0; i++; }
+        else if (!strcmp(a, "--zoom")) { view_opt.zoom = SDL_clamp(atoi(v), VIEW_ZOOM_IN, VIEW_ZOOM_OUT); i++; }
+        else if (!strcmp(a, "--size")) { if (sscanf(v, "%dx%d", &size_w, &size_h) != 2) return fail("--size WxH"); i++; }
+        else if (!strcmp(a, "--input")) { input = v; i++; }
+        else if (!strcmp(a, "--exit")) { exit_at = (uint32_t)atoi(v); i++; }
+        else if (!strcmp(a, "--poke")) { if (sscanf(v, "%u:%x:%x", &poke_at, &poke_a, &poke_v) != 3) return fail("--poke FRAME:ADDR:WORD"); i++; }
+        else if (!strcmp(a, "--key")) {
+            if (keys < 16 && strchr(v, ':')) { key_at[keys] = (uint32_t)atoi(v); key[keys++] = strchr(v, ':') + 1; }
+            i++;
+        } else if (!strcmp(a, "--vpad")) want_vpad = true;
+        else if (!strcmp(a, "--shot")) { shot_at = (uint32_t)atoi(v); shot = strchr(v, ':'); if (shot) shot++; i++; }
+        else return fail("unknown option");
+    }
+    if (!rom) rom = saved_file();
+    if (checking) return check(rom);
+    /* tests must not wait for an answer */
+    if (!cover_to && !exit_at && check(rom)) {
+        if (!ask_for_file()) return 1;
+        rom = saved_file();
+    }
+    wrong = mach_start(rom, base);
+    if (cover_to) return wrong ? 1 : cover(cover_to);
+    if (wrong) return fail(wrong);
+    view_init();
+    if (!size_w) { size_h = mach.h * scale; size_w = view_opt.wide && scene_exists ? size_h * 16 / 9 : opt.tv_shape ? size_h * 4 / 3 : mach.w * scale; }
+    if (want_vpad) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");     /* a test's window may be behind others */
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) return fail(SDL_GetError());
+    win = SDL_CreateWindow(game_title, size_w, size_h,
+                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (start_full ? SDL_WINDOW_FULLSCREEN : 0));
+    if (!win) return fail(SDL_GetError());
+    if (!video_init(SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL), mach.h))
+        return fail("Direct3D 11 cannot be started.");
+    {
+        SDL_AudioSpec sp = {SDL_AUDIO_S16, 2, (int)(mach.rate + 0.5)};
+        audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &sp, NULL, NULL);
+        if (audio && mute) SDL_SetAudioStreamGain(audio, 0);
+        if (audio) SDL_ResumeAudioStreamDevice(audio);
+    }
+    if (want_vpad) {
+        SDL_VirtualJoystickDesc d;
+        SDL_INIT_INTERFACE(&d);
+        d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        d.name = "Test controller";
+        vpad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&d));
+        if (!vpad) return fail(SDL_GetError());
+        SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
+        SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+    }
+    memset(&let_go, 0, sizeof let_go);
+    note_show("F1  Settings and keys", 4);
+    t0 = SDL_GetPerformanceCounter();
+    while (run) {
+        SDL_Event e;
+        Uint64 t;
+        int w, h;
+        bool stop;
+        while (SDL_PollEvent(&e)) {
+            int got = helping ? input_catch(&e) : 0;
+            if (got) {                                      /* the panel waited for this key or button */
+                if (got == 1) settings(true);
+                help();
+                continue;
+            }
+            if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && !e.key.repeat) game_key(&e.key);
+            if (e.type == SDL_EVENT_QUIT) run = false;
+            else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+                for (i = 0; i < 2; i++) if (!pads[i]) { pads[i] = SDL_OpenGamepad(e.gdevice.which); break; }
+                if (helping) help();
+            } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                for (i = 0; i < 2; i++)
+                    if (pads[i] && SDL_GetGamepadID(pads[i]) == e.gdevice.which) { SDL_CloseGamepad(pads[i]); pads[i] = NULL; }
+                if (helping) help();
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !helping && mach_menu() && !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+                       input_reserved((int)e.key.scancode)) {
+                                                            /* the game's: game_key has sent it */
+            } else if (input_panel(&e)) {
+                panel(!helping);
+            } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+                if (helping) panel_pad(&e);
+            } else if (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+                if (helping) help();
+            } else if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+                if (e.wheel.y != 0) change(ROW_ZOOM, e.wheel.y > 0 ? 1 : -1);
+            } else if (helping && (e.type == SDL_EVENT_MOUSE_MOTION || (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT))) {
+                bool click = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                float d = SDL_GetWindowPixelDensity(win);
+                int at = click ? note_row_at(e.button.x * d, e.button.y * d) : note_row_at(e.motion.x * d, e.motion.y * d);
+                int tab = click ? note_page_at(e.button.x * d, e.button.y * d) : -1;
+                if (tab >= 0) turn_page(tab);
+                else if (at >= 0 && click) { chosen = at; act(0); }
+                else if (at >= 0 && at != chosen) { chosen = at; help(); }
+            } else if (e.type == SDL_EVENT_KEY_DOWN && (e.key.mod & SDL_KMOD_CTRL)) {
+                SDL_Keycode c = e.key.key;
+                if (c == SDLK_PLUS || c == SDLK_EQUALS || c == SDLK_KP_PLUS) change(ROW_ZOOM, 1);
+                else if (c == SDLK_MINUS || c == SDLK_KP_MINUS) change(ROW_ZOOM, -1);
+                else if (c == SDLK_0 || c == SDLK_KP_0) change(ROW_ZOOM, 0);
+            } else if (e.type == SDL_EVENT_KEY_DOWN && helping && (e.key.key == SDLK_UP || e.key.key == SDLK_DOWN)) {
+                step(e.key.key == SDLK_UP ? -1 : 1);
+            } else if (e.type == SDL_EVENT_KEY_DOWN && helping && (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT)) {
+                if (!e.key.repeat || (!page && chosen == ROW_ZOOM)) act(e.key.key == SDLK_LEFT ? -1 : 1);
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+                SDL_Keycode c = e.key.key;
+                if (c >= SDLK_F1 && c <= SDLK_F12 && (e.key.mod & SDL_KMOD_SHIFT) && *mach.notes[0]) continue;     /* the game's */
+                if (c == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT)) change(ROW_FULL, 1);
+                else if (c == SDLK_F1) panel(!helping);
+                else if (c == SDLK_ESCAPE && helping) panel(false);
+                else if (c == SDLK_RETURN && helping) act(0);
+                else if (c == SDLK_TAB && helping) turn_page(!page);
+                else if (c == SDLK_F6) change(ROW_WIDE, 1);
+                else if (c == SDLK_F7) change(ROW_SMOOTH, 1);
+                else if (c == SDLK_F8) change(ROW_CRT, 1);
+                else if (c == SDLK_F9) change(ROW_SHAPE, 1);
+                else if (c == SDLK_F10) change(ROW_INTEGER, 1);
+                else if (c == SDLK_P && !helping) { pause = !pause; note_show(pause ? "Paused" : NULL, 0); }
+            }
+        }
+        stop = pause || (helping && !shot);                 /* a test goes on, to take its picture */
+        if (stop) sound_frames = 0;                         /* the silence is no gap */
+        if (helping && was_hz != screen_hz) help();
+        was_hz = screen_hz;
+        t = SDL_GetPerformanceCounter();
+        owed += (double)(t - t0) / (double)SDL_GetPerformanceFrequency() * mach_hz();
+        t0 = t;
+        if (owed > 24) owed = 1;                             /* after a stall: go on, do not hurry; a slow screen is none */
+        while (owed >= 1 && !stop) {
+            owed -= 1;
+            p0 = input ? script(input, mach_frame_no()) : helping ? 0 : input_read(0, pads[0]);
+            p1 = helping ? 0 : input_read(1, pads[1]);
+            if (vpad && p0 != was_pad) fprintf(stderr, "frame %u pad %03x\n", mach_frame_no(), was_pad = p0);
+            if (poke_a && mach_frame_no() == poke_at) mach_poke(poke_a, poke_v);
+            if (!mach_frame(p0, p1)) { run = false; break; }
+            sound();
+            for (j = 0; j < SDL_GAMEPAD_BUTTON_COUNT; j++) if (hold[j] && !--hold[j]) SDL_SetJoystickVirtualButton(vpad, (int)j, false);
+            if (pull && !--pull) SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+            if (let_go_at && mach_frame_no() == let_go_at) SDL_PushEvent(&let_go);
+            for (j = 0; j < keys; j++) if (mach_frame_no() == key_at[j]) {
+                char name[200], *one;
+                snprintf(name, sizeof name, "%s", key[j]);
+                for (one = strtok(name, ","); one; one = strtok(NULL, ",")) {
+                    SDL_Event k = {0};
+                    if (*one == '#') {                      /* a button of the virtual controller, for four frames */
+                        int b = SDL_GetGamepadButtonFromString(one + 1);
+                        if (vpad && !strcmp(one, "#trigger")) { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767); pull = 4; }
+                        else if (vpad && b >= 0) { SDL_SetJoystickVirtualButton(vpad, b, true); hold[b] = 4; }
+                        continue;
+                    }
+                    k.type = SDL_EVENT_KEY_DOWN;
+                    k.key.down = true;
+                    if (!strncmp(one, "Alt+", 4)) { k.key.mod = SDL_KMOD_LALT; one += 4; }
+                    k.key.key = SDL_GetKeyFromName(one);
+                    k.key.scancode = SDL_GetScancodeFromKey(k.key.key, NULL);
+                    if (sscanf(one, "@%f:%f", &k.button.x, &k.button.y) == 2) {
+                        k.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                        k.button.button = SDL_BUTTON_LEFT;
+                    }
+                    SDL_PushEvent(&k);
+                    if (k.type == SDL_EVENT_KEY_DOWN) { let_go = k; let_go.type = SDL_EVENT_KEY_UP; let_go.key.down = false; let_go_at = mach_frame_no() + 6; }
+                }
+            }
+            if (shot && mach_frame_no() == shot_at) {
+                SDL_GetWindowSizeInPixels(win, &w, &h);
+                video_resize(w, h);
+                show(0.5, w, h);
+                note_update((double)SDL_GetTicks() / 1000, w, h);
+                video_draw(&opt, false);
+                video_save(shot);
+            }
+            if (exit_at && mach_frame_no() >= exit_at) run = false;
+        }
+        if (stop) owed = 0;
+        SDL_GetWindowSizeInPixels(win, &w, &h);
+        video_resize(w, h);
+        if (w > 0 && h > 0) show(stop ? 1 : owed, w, h);
+        {
+            const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
+            screen_hz = m ? m->refresh_rate : 0;
+        }
+        note_update((double)SDL_GetTicks() / 1000, w, h);
+        video_draw(&opt, true);
+        if (SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) SDL_Delay(5);
+    }
+    if (exit_at) fprintf(stderr, "%u gaps in the sound, reserve %.0f ms\n", gaps, reserve * 1000);
+    video_quit();
+    SDL_Quit();
+    return 0;
+}

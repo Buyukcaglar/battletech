@@ -1,0 +1,14 @@
+# Your game files and everything made from them: never committed
+/games/
+/_references/
+# Build and tool output
+/build/
+/_extracted/
+/tools/external/
+__pycache__/
+*.py[cod]
+*.obj
+*.exe
+.vs/
+/tests/local.cfg
+

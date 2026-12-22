@@ -1,0 +1,58 @@
+# The scene: widescreen, zoom and smooth motion
+
+The Genesis draws 320x224 pixels. For more, `src/genesis/scene_GAME.c` borrows the game's own routines:
+
+1. At the vertical blank, when the game's main loop has finished a tick and waits, the whole machine (processor, RAM,
+   video memory and registers) is saved (`gen_borrow`).
+2. The game's routines draw the 512x512 pixels of map around another place, and each object's sprites. From these come
+   map pixels and loose sprites in world coordinates.
+3. The machine is put back (`gen_return`). For the game this never happened: RAM and video memory are the same with and
+   without it.
+
+The views lie on a grid of 256 pixels. Their maps are kept until something in them changes (a building destroyed).
+`view.c` chooses what is shown, and places camera and objects between the last two ticks; a thing that moved more than
+40 pixels in a tick, or was not there, is shown at its new place at once. The helicopter keeps its place in the picture
+at every zoom. Messages (the hardware's window plane) are a layer of their own and keep their size.
+
+## The Strike games
+All three are made with the same engine; `scene_strike.h` is the common code, `scene_GAME.c` names each game's routines
+and variables. They were found with `tools/m68k/lst.py GAME` (a listing with
+callers) and the headless program's `--trace FROM:TO:FILE` (calls and video transfers).
+
+- Jungle and Desert make the hardware's sprites from each object's parts during the vertical blank; Urban has a list.
+- Desert's objects keep their position six bytes further on, its planes lie at each other's addresses, and while the
+  frigate sails plane A (the ship) moves against plane B (the sea).
+
+What it does not do: the game itself is not changed, so shots still end 64 pixels beyond the original screen's edge and
+enemies act as they always did. Zoomed out far, one can see both.
+
+## BattleTech
+Another engine, and simpler to read: `scene_battletech.c` calls only one of the game's routines, the one that decides which sprites stand
+before the trees and walls (`ABOVE`). The map is two arrays of
+bytes that name blocks of 32x32 pixels, and every object has records that name its picture, whose tiles are read from
+the cartridge. The status display and the messages are the hardware's first sprites; they go to the layer of messages.
+- Enemies further than 100 pixels from the original screen do not exist in the game, so at a wide zoom they appear
+  inside the picture.
+- The game's own zoom (half size, when two players part) is handled in the code but was not seen in a test.
+
+## Checks
+- `GAME_headless ROM --input ... --wide WxH` takes the scene every tick and compares its middle with the game's own next
+  picture. The rotor and other animations are one step ahead in the scene; everything else must be equal. Differences within 16 pixels of an object are only counted, as steps of an
+  animation; `SCENE_NEAR=N` reports those of N pixels and more (the comparison once hid mechs drawn behind trees). First mission
+  of Urban Strike, several scripted flights (about 8,500 pictures): equal but for one picture (375 pixels, at the moment
+  a building collapses; the cause was not looked into).
+- `--steps FRAME:DIR` writes the view at eighths between two ticks and measures the time.
+- `--hash N` with and without `--steps` or `--wide` must print the same.
+- Jungle Strike (Genesis), 2,800 frames of the first mission: 1,154 pictures, all equal but for animation steps.
+  Desert Strike (Genesis), 4,000 frames: 2,951 pictures, the same.
+- BattleTech, 3,300 frames of the first mission: 346 pictures, equal but for steps of animations. Two players, 3,900 frames: 730 pictures, all equal but for steps.
+- Later campaigns: `--poke FRAME:ADDR:WORD` picks the campaign (Urban 0xff10c2, Desert 0xff109a, Jungle 0xff10b2, BattleTech
+  0xffcb36), `--tour` moves the player over the map line by line and tells how much of it was in the picture. A player far outside the picture
+  is no use as a test: the hardware wraps its sprites back into the picture. `SCENE_DIFF=DIR` writes the pictures
+  that differ. Urban Strike, ten campaigns: equal but for animation steps and single pictures while a mission fades in.
+  BattleTech, five missions: map animations (radar, plants) are a step ahead, which the comparison counts as different;
+  with the camera still, each such pixel is one the game shows a tick before or after.
+  Desert (four campaigns) and Jungle (nine), Genesis: equal but for animation steps, the helicopter that the tour itself moves,
+  and Desert's bottom lines below a message, where the game leaves buildings out and the scene draws them.
+- Endings: Urban 0xff12fe = 1 and 0xff12fc = 0x2e in the last campaign; BattleTech 0xffca6a = 0 and 0xffca68 = 1;
+  Desert 0xff1a26 = 1, 0xff10e6 = 2, 0xff1a20 = 0x2a; Jungle 0xff12b8 = 1, 0xff10fe = 2, 0xff12b6 = 0x2e. All play.
