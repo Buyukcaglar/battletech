@@ -5,7 +5,7 @@ Usage: python tools/make_installer.py [--version V]
 It holds the files that git knows in this folder and the portable Python of python.org (downloaded, checked by SHA-256),
 and nothing of the game: the player's computer builds the game from the player's own file (src/installer, tools/setup.py).
 """
-import argparse, io, os, subprocess, sys, zipfile
+import argparse, io, os, shutil, subprocess, sys, zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build, fetch, games                          # noqa: E402
@@ -52,12 +52,15 @@ def main():
     with open(os.path.join(out, 'installer_config.h'), 'w', encoding='utf-8') as f:
         f.write('#define TITLE L"%s"\n#define NAME L"%s"\n#define KINDS L"%s"\n#define FILTER L"%s"\n#define VERSION L"%s"\n#define NEED_MB %d\n' % (
             title, name, kinds, '*.bin;*.iso;*.img;*.cue;*.dat;*.md;*.gen;*.zip' if dos else '*.bin;*.md;*.gen;*.zip', version, NEED_MB))
+    icon = build.icon_of(next(iter(games.GAMES)))
+    if icon:
+        shutil.copy2(icon, os.path.join(out, 'setup.ico'))
     v = ','.join((version.split('.') + ['0'] * 4)[:4])
     strings = {'CompanyName': 'Strike Series 64bit (independent project)', 'FileDescription': '%s 64bit Setup (unofficial)' % title,
                'FileVersion': version, 'ProductName': '%s 64bit' % title, 'ProductVersion': version, 'LegalCopyright': 'GNU GPL v3 or later',
                'OriginalFilename': '%s-Setup.exe' % name}
     with open(os.path.join(out, 'installer.rc'), 'w', encoding='utf-8') as f:
-        f.write('1 24 "app.manifest"\n1 RCDATA "app.zip"\n2 RCDATA "python.zip"\n1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nBEGIN\n'
+        f.write(('1 ICON "setup.ico"\n' if icon else '') + '1 24 "app.manifest"\n1 RCDATA "app.zip"\n2 RCDATA "python.zip"\n1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nBEGIN\n'
                 ' BLOCK "StringFileInfo"\n BEGIN\n  BLOCK "040904B0"\n  BEGIN\n%s  END\n END\n BLOCK "VarFileInfo"\n BEGIN\n'
                 '  VALUE "Translation", 0x409, 1200\n END\nEND\n' % (v, v, ''.join('   VALUE "%s", "%s"\n' % x for x in strings.items())))
     build.run([build.tool('x86_64-w64-mingw32-windres'), 'installer.rc', '-o', 'installer_rc.o'], cwd=out)

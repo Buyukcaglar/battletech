@@ -196,17 +196,22 @@ def font_job(face, name, obj):
     return c, c[:-2] + '.o', ['-O1']
 
 
+def icon_of(game):
+    """assets/GAME.ico (desert.ico for desert-gen, too), else assets/icon.ico, else None"""
+    names = [os.path.join(ROOT, 'assets', n + '.ico') for n in (game.split('-')[0], 'icon')]
+    return next((f for f in names if os.path.exists(f)), None)
+
+
 def icon_object(game):
-    """The icon: yours, if there is one: assets/GAME.ico (desert.ico for desert-gen, too), else assets/icon.ico. And the
-    manifest: file names are UTF-8 for fopen(), so that folders of any name work."""
-    icon = [f for f in (os.path.join(ROOT, 'assets', n + '.ico') for n in (game.split('-')[0], 'icon')) if os.path.exists(f)]
+    """The icon, and the manifest: file names are UTF-8 for fopen(), so that folders of any name work."""
+    icon = icon_of(game)
     rc, res = (os.path.join(B, 'obj', 'host', 'icon-%s.%s' % (game, e)) for e in ('rc', 'o'))
     os.makedirs(os.path.dirname(rc), exist_ok=True)
     with open(rc, 'w', encoding='utf-8') as f:
         f.write(('1 ICON "%s.ico"\n' % game if icon else '') + '1 24 "app.manifest"\n')
     shutil.copy2(os.path.join(ROOT, 'src', 'host', 'app.manifest'), os.path.dirname(rc))
     if icon:
-        shutil.copy2(icon[0], os.path.join(os.path.dirname(rc), game + '.ico'))
+        shutil.copy2(icon, os.path.join(os.path.dirname(rc), game + '.ico'))
     run([tool('x86_64-w64-mingw32-windres'), os.path.basename(rc), '-o', os.path.basename(res)], cwd=os.path.dirname(rc))   # no path of its own: it may have any letters
     return [res]
 

@@ -35,7 +35,6 @@ checking the download; "More info", "Run anyway" starts it. If you would rather 
 4. Start `build\bin\battletech.exe`. If it does not know yet where your copy of the game is, it asks for the file,
    or for a folder to search. Settings and controls are in the game: F1. The program contains code made from your copy
    of the game: keep it to yourself.
-   To give it an icon, put your own `icon.ico` into a folder `assets` before building.
 
 To play on another computer copy the whole folder `build\bin`, and your game file with it; there, the game asks once
 where its file is.

@@ -250,6 +250,10 @@ static int box(const wchar_t *head, const wchar_t *body, const TASKDIALOG_BUTTON
     TASKDIALOGCONFIG t = {.cbSize = sizeof t, .dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | (n ? TDF_USE_COMMAND_LINKS : 0), .dwCommonButtons = standard,
                           .pszWindowTitle = TITLE L" 64bit", .pszMainIcon = icon, .pszMainInstruction = head, .pszContent = body,
                           .cButtons = (UINT)n, .pButtons = b};
+    if (!icon && FindResourceW(NULL, MAKEINTRESOURCEW(1), RT_GROUP_ICON)) {      /* the game's */
+        t.hInstance = GetModuleHandleW(NULL);
+        t.pszMainIcon = MAKEINTRESOURCEW(1);
+    }
     TaskDialogIndirect(&t, &r, NULL, NULL);
     return r;
 }
