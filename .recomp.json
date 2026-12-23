@@ -1,0 +1,36 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "BattleTech: A Game of Armored Combat",
+  "wikidata": "Q6804434",
+  "system": "Genesis",
+  "type": "recomp",
+  "original": {
+    "region": "Genesis, USA",
+    "sha1": "ee22ae12053928b652f9b9f513499181b01c8429"
+  },
+  "project": "BattleTech 64bit",
+  "status": "released",
+  "targets": [
+    "Windows"
+  ],
+  "approach": "Static recompilation of the original program to C on the player's own computer, with native video, sound and input; the widescreen picture is drawn anew from the game's memory",
+  "maintainers": [
+    {
+      "name": "Buyukcaglar",
+      "link": "https://github.com/Buyukcaglar"
+    }
+  ],
+  "launchers": [
+    {
+      "path": "recomplauncher.json",
+      "format": "RecompLauncher"
+    }
+  ],
+  "tags": [
+    "static-recompilation",
+    "widescreen",
+    "mech",
+    "shoot-em-up"
+  ],
+  "notes": "The downloads contain nothing of the game: they build it from the player's own copy. Widescreen, smooth motion between the game's ticks, zoom, CRT filter, controllers. Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been reported yet."
+}

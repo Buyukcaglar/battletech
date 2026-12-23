@@ -10,7 +10,14 @@ import iso                                          # noqa: E402
 GAMES = {
     'battletech': ('genesis', 'BattleTech', 'Genesis, USA', 0x200000, 'ee22ae12053928b652f9b9f513499181b01c8429'),
 }
+VERSION = '1.0'                                     # of this project, for the About box, the installers and the releases
 IMAGES = ('.bin', '.iso', '.img')
+
+
+def page(game):
+    """The web address of the repository that the game is published in."""
+    name = game.split('-')[0]
+    return 'https://github.com/Buyukcaglar/' + (name if name == 'battletech' else name + '-strike')
 
 
 def data_file(path, name):

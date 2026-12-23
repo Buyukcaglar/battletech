@@ -2,8 +2,8 @@
 
 A project to play *BattleTech* as a native 64-bit Windows program, by recompiling the original game.
 
-**In development.** Every campaign starts and the ending is reached in scripted tests; nobody has played the game from
-start to end yet.
+**Version 1.0.** Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been
+reported yet, so reports are welcome.
 
 | Made from | Checked by | SHA-1 |
 |---|---|---|
@@ -25,6 +25,9 @@ computer, and puts it into `%LOCALAPPDATA%\Programs\BattleTech 64bit`. Remove it
 
 The installer has no paid signature, so Windows may say that it "protected your PC". The release page gives its SHA-256 for
 checking the download; "More info", "Run anyway" starts it. If you would rather not, build it yourself as below.
+
+The releases also hold a `.zip` with a portable program, for launchers and for playing without installing: it builds the game at
+the first start into a folder `data` beside itself.
 
 ## Building it yourself
 
@@ -49,6 +52,7 @@ where its file is.
 | mouse wheel, Ctrl with + - 0 | zoom |
 | F8 | CRT filter: off, scanlines, full tube |
 | F9, F10 | television or square pixel shape; integer scaling |
+| About | version and licences: in the menu of the window's icon (Alt+Space), or the last row of the F1 panel |
 
 ## Documents
 

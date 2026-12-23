@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Make the installer for players, build/NAME-Setup.exe, from a public repository's files (run it there).
+"""Make the installer for players, build/NAME-Setup.exe, and the .zip for launchers, build/NAME-vV-Windows-x64.zip, from a
+public repository's files (run it there).
 
 Usage: python tools/make_installer.py [--version V]
 It holds the files that git knows in this folder and the portable Python of python.org (downloaded, checked by SHA-256),
@@ -18,7 +19,7 @@ NEED_MB = 2500
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--version', default='0.1.0')
+    ap.add_argument('--version', default=games.VERSION)
     version = ap.parse_args().version
     titles = {g[1] for g in games.GAMES.values()}
     if len(titles) != 1:
@@ -50,8 +51,9 @@ def main():
     with open(os.path.join(ROOT, 'src', 'host', 'app.manifest'), 'rb') as f, open(os.path.join(out, 'app.manifest'), 'wb') as g:
         g.write(f.read())
     with open(os.path.join(out, 'installer_config.h'), 'w', encoding='utf-8') as f:
-        f.write('#define TITLE L"%s"\n#define NAME L"%s"\n#define KINDS L"%s"\n#define FILTER L"%s"\n#define VERSION L"%s"\n#define NEED_MB %d\n' % (
-            title, name, kinds, '*.bin;*.iso;*.img;*.cue;*.dat;*.md;*.gen;*.zip' if dos else '*.bin;*.md;*.gen;*.zip', version, NEED_MB))
+        f.write('#define TITLE L"%s"\n#define NAME L"%s"\n#define KINDS L"%s"\n#define FILTER L"%s"\n#define VERSION L"%s"\n#define NEED_MB %d\n#define PROGRAMS %s\n' % (
+            title, name, kinds, '*.bin;*.iso;*.img;*.cue;*.dat;*.md;*.gen;*.zip' if dos else '*.bin;*.md;*.gen;*.zip', version, NEED_MB,
+            ', '.join('L"%s"' % g for g in games.GAMES)))
     icon = build.icon_of(next(iter(games.GAMES)))
     if icon:
         shutil.copy2(icon, os.path.join(out, 'setup.ico'))
@@ -66,9 +68,20 @@ def main():
     build.run([build.tool('x86_64-w64-mingw32-windres'), 'installer.rc', '-o', 'installer_rc.o'], cwd=out)
     exe = os.path.join(ROOT, 'build', name + '-Setup.exe')
     build.run([build.tool('clang'), '-O2', '-Wall', '-Wextra', '-municode', '-mwindows', '-static', '-I' + out, '-o', exe,
-               os.path.join(ROOT, 'src', 'installer', 'installer.c'), os.path.join(out, 'installer_rc.o'),
-               '-lcomctl32', '-lole32', '-luuid', '-lshell32', '-lshlwapi', '-ladvapi32'])
-    print('%s %d KB, SHA-256 %s' % (exe, os.path.getsize(exe) >> 10, fetch.sha(exe)))
+               os.path.join(ROOT, 'src', 'installer', 'installer.c'), os.path.join(ROOT, 'src', 'host', 'dialog.c'),
+               os.path.join(out, 'installer_rc.o'),
+               '-lgdi32', '-lole32', '-luuid', '-lshell32', '-lshlwapi', '-ladvapi32'])
+    one = os.path.join(out, name + '.exe')
+    build.run([build.tool('clang'), '-DPORTABLE', '-O2', '-Wall', '-Wextra', '-Wno-unused-function', '-municode', '-mwindows', '-static', '-I' + out,
+               '-o', one, os.path.join(ROOT, 'src', 'installer', 'installer.c'), os.path.join(ROOT, 'src', 'host', 'dialog.c'),
+               os.path.join(out, 'installer_rc.o'), '-lgdi32', '-lole32', '-luuid', '-lshell32', '-lshlwapi', '-ladvapi32'])
+    pack = os.path.join(ROOT, 'build', '%s-v%s-Windows-x64.zip' % (name, version))
+    with zipfile.ZipFile(pack, 'w', zipfile.ZIP_DEFLATED) as z:
+        for f, n in ((one, name + '.exe'), (os.path.join(ROOT, 'recomplauncher.json'), 'recomplauncher.json'),
+                     (os.path.join(ROOT, 'LICENSE'), 'LICENSE.txt'), (os.path.join(ROOT, 'README.md'), 'README.md')):
+            z.write(f, n)
+    for f in (exe, pack):
+        print('%s %d KB, SHA-256 %s' % (f, os.path.getsize(f) >> 10, fetch.sha(f)))
 
 
 if __name__ == '__main__':

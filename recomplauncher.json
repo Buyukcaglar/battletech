@@ -1,0 +1,61 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "BattleTech 64bit",
+  "repo": "Buyukcaglar/battletech",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of BattleTech: the Genesis cartridge image (.bin, .md, .gen or .zip)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "bin",
+            "md",
+            "gen",
+            "zip"
+          ]
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "BattleTech.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--data",
+      "{data}",
+      "--game",
+      "{input:game}"
+    ],
+    "label": "Building the game from your copy (downloads about 210 MB of build tools, removed afterwards)",
+    "done": [
+      "{data}/game/built.txt"
+    ]
+  },
+  "start": {
+    "program": [
+      "BattleTech.exe"
+    ],
+    "args": [
+      "--data",
+      "{data}",
+      "--game",
+      "{input:game}"
+    ]
+  },
+  "saves": [
+    "{data}/game/battletech.ini"
+  ],
+  "exit_codes": {
+    "1": "It could not start or was not built completely. Set it up again on the game's page."
+  },
+  "system": {
+    "windows": {
+      "version": "10"
+    }
+  }
+}

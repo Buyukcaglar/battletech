@@ -17,6 +17,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "dialog.h"
 #include "input.h"
 #include "machine.h"
 #include "note.h"
@@ -53,8 +54,9 @@ static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_COUNT };   /* the settings in the panel */
+enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
+static bool about_wanted;
 
 /* the page of the controls: the actions the game reads, then the stick and the defaults */
 static int bind_row[ACT_COUNT + 2], bind_rows;
@@ -92,8 +94,10 @@ static void help_controls(void)
     note_panel(game_title, 1, rows, bind_rows, chosen, about);
 }
 
-/* the last one is only for games that know the Sound Canvas */
-static int setting_rows(void) { return mach.roland ? ROW_COUNT : ROW_CANVAS; }
+/* ROW_CANVAS is only for games that know the Sound Canvas; in the others the next row moves up */
+static int setting_rows(void) { return mach.roland ? ROW_COUNT : ROW_COUNT - 1; }
+static int row_at(int place) { return place >= ROW_CANVAS && !mach.roland ? place + 1 : place; }
+static int place_of(int row) { return row > ROW_CANVAS && !mach.roland ? row - 1 : row; }
 
 static void help(void)
 {
@@ -105,10 +109,11 @@ static void help(void)
         "Enlarges by 2, 3, 4... only: all pixels are equally\nlarge, but the picture may not fill the window.",
         "Also Ctrl with + and \xe2\x80\x93. Below 100% more of the map\nis visible. Enter here goes back to 100%.",
         "Borderless, at the size of the desktop.",
-        "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program."};
+        "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program.",
+        "The version, the project's page and the licences."};
     static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
     const bool world = scene_exists;
-    const NoteRow rows[] = {
+    NoteRow rows[] = {
         {"F6", "Widescreen", NULL, NOTE_SWITCH, view_opt.wide, !world, NULL, false},
         {"F7", "Smooth motion", NULL, NOTE_SWITCH, view_opt.smooth, !world, NULL, false},
         {"F8", "CRT filter", crt_name[opt.crt], NOTE_CHOICE, false, false, NULL, false},
@@ -116,12 +121,15 @@ static void help(void)
         {"F10", "Integer scaling", NULL, NOTE_SWITCH, opt.integer, false, NULL, false},
         {"Mouse\xc2\xa0wheel", "Zoom", zoom_text(), NOTE_CHOICE, false, !world, NULL, false},
         {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
-        {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false}};
+        {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false},
+        {NULL, "About", NULL, NOTE_DO, false, false, NULL, false}};
     char t[200];
+    int on = row_at(chosen);
     if (page) { help_controls(); return; }
-    snprintf(t, sizeof t, "%s", about[chosen]);
-    if (chosen == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
-    if (chosen == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
+    if (!mach.roland) rows[ROW_CANVAS] = rows[ROW_ABOUT];
+    snprintf(t, sizeof t, "%s", about[on]);
+    if (on == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
+    if (on == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
         snprintf(t, sizeof t, "Draws steps between the game's pictures.\nHardly visible here: this screen has only %.0f Hz.", screen_hz);
     note_panel(game_title, 0, rows, setting_rows(), chosen, t);
 }
@@ -140,8 +148,11 @@ static void change(int which, int dir)
 {
     static const char *const none = "not in this game yet";
     char t[100];
-    if (!page) chosen = which;
+    if (!page) chosen = place_of(which);
     switch (which) {
+    case ROW_ABOUT:
+        about_wanted = dir == 0;                            /* the main loop opens it */
+        return;
     case ROW_WIDE:
         if (scene_exists) view_opt.wide = !view_opt.wide;
         announce("Widescreen", !scene_exists ? none : view_opt.wide ? "on" : "off");
@@ -199,7 +210,7 @@ static void turn_page(int to)
 static void act(int dir)
 {
     int i;
-    if (!page) { change(chosen, dir); return; }
+    if (!page) { change(row_at(chosen), dir); return; }
     i = bind_row[chosen];
     if (i == BIND_STICK) { input_stick = (input_stick + (dir < 0 ? STICK_COUNT - 1 : 1)) % STICK_COUNT; settings(true); }
     else if (dir) return;
@@ -257,18 +268,83 @@ static void show(double ahead, int win_w, int win_h)
     video_picture(px, VIEW_MAX_W, w, h, k, true);
 }
 
+static void dialog_text(wchar_t *to, int size, const char *utf8)
+{
+    if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, to, size)) to[size - 1] = 0;
+}
+
 static int fail(const char *what)
 {
     fprintf(stderr, "%s\n", what);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, game_title, what, NULL);
+    {
+        static const DialogButton close[] = {{IDCANCEL, L"Close", NULL}};
+        wchar_t t[600], n[100];
+        Dialog d = {.title = n, .head = L"The game cannot start", .body = t, .button = close, .buttons = 1, .cancel = IDCANCEL, .icon = (LPCWSTR)IDI_ERROR};
+        dialog_text(t, 600, what);
+        dialog_text(n, 100, game_title);
+        dialog(&d);
+    }
     return 1;
+}
+
+static SDL_AudioStream *audio;
+static unsigned gaps, sound_frames;
+
+/* ---- the About box: from the window's menu (its icon, or Alt+Space) and from the panel */
+enum { MENU_ABOUT = 0x1080 };                               /* the low four bits are Windows' own */
+static WNDPROC sdl_proc;
+
+static LRESULT CALLBACK menu_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_SYSCOMMAND && (w & 0xfff0) == MENU_ABOUT) { about_wanted = true; return 0; }
+    return CallWindowProcW(sdl_proc, h, m, w, l);
+}
+
+static HWND handle(void) { return SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL); }
+
+static void about_menu(void)
+{
+    HMENU menu = GetSystemMenu(handle(), FALSE);
+    if (!menu) return;
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING, MENU_ABOUT, L"About...");
+    sdl_proc = (WNDPROC)SetWindowLongPtrW(handle(), GWLP_WNDPROC, (LONG_PTR)menu_proc);
+}
+
+/* the version, the address and the licences are resources that tools/build.py makes */
+static void about(void)
+{
+    static const DialogButton ok[] = {{IDOK, L"OK", NULL}};
+    wchar_t name[100], version[32] = L"", url[200] = L"", title[160], *terms = NULL;
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(3), MAKEINTRESOURCEW(10));      /* RT_RCDATA */
+    HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
+    const char *t = g ? LockResource(g) : NULL;
+    const int size = t ? (int)SizeofResource(NULL, r) : 0;
+    Dialog d = {.title = title, .head = name, .body = L"64bit version by Onur BUYUKCAGLAR\nwith Anthropic Claude AI assistance", .link = url,
+                .terms_head = L"Licenses:", .button = ok, .buttons = 1, .cancel = IDOK, .owner = handle()};
+    if (size) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, t, size, NULL, 0);
+        terms = SDL_calloc((size_t)n + 1, sizeof *terms);
+        if (terms) MultiByteToWideChar(CP_UTF8, 0, t, size, terms, n);
+    }
+    dialog_text(name, 90, game_title);
+    wcscat(name, L" 64bit");
+    LoadStringW(GetModuleHandleW(NULL), 1, version, 32);
+    LoadStringW(GetModuleHandleW(NULL), 2, url, 200);
+    _snwprintf(title, 159, L"About %ls v%ls", name, version);
+    title[159] = 0;
+    d.terms = terms ? terms : L"";
+    if (audio) SDL_PauseAudioStreamDevice(audio);
+    dialog(&d);
+    if (audio) SDL_ResumeAudioStreamDevice(audio);
+    sound_frames = 0;                                       /* the silence is no gap */
+    input_rest();
+    SDL_free(terms);
 }
 
 /* Sound goes to the device through a reserve, so that a late picture leaves no gap. Its size is kept by playing a
  * little (at most 0.5%) faster or slower; after a gap it grows. */
-static SDL_AudioStream *audio;
 static double reserve = 0.06;                               /* seconds */
-static unsigned gaps, sound_frames;
 
 static void sound(void)
 {
@@ -392,19 +468,21 @@ static void SDLCALL on_pick(void *ud, const char *const *files, int filter)
 static bool ask_for_file(void)
 {
     enum { QUIT, FOLDER, FILE_ };
-    static const SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, QUIT, "Quit"},
-        {0, FOLDER, "Search a folder..."},
-        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, FILE_, "Choose the file..."}};
+    static const DialogButton buttons[] = {{FILE_, L"Choose my game file", L"If you know where it is"},
+        {FOLDER, L"Search a folder for it", L"For example your Downloads folder"}, {QUIT, L"Quit", NULL}};
     static const SDL_DialogFileFilter kinds[] = {{"Game files", "bin;iso;img;md;gen;smd;dat"}, {"All files", "*"}};
     const char *first = "";
-    char text[1024];
+    char text[600];
+    wchar_t body[600], title[100];
     if (!SDL_Init(SDL_INIT_VIDEO)) return false;
     for (;;) {
-        SDL_MessageBoxData box = {SDL_MESSAGEBOX_INFORMATION, NULL, game_title, text, SDL_arraysize(buttons), buttons, NULL};
-        int b = QUIT, r;
-        snprintf(text, sizeof text, "%s%s needs your own copy of the game: %s\n\nWhere is it? You are asked only once.", first, game_title, mach.file);
-        if (!SDL_ShowMessageBox(&box, &b) || (b != FOLDER && b != FILE_)) return false;
+        Dialog box = {.title = title, .head = L"Where is your copy of the game?", .body = body, .button = buttons, .buttons = 3, .cancel = QUIT};
+        int b, r;
+        snprintf(text, sizeof text, "%s%s needs your own copy of the game: %s\n\nYou are asked only once.", first, game_title, mach.file);
+        dialog_text(body, 600, text);
+        dialog_text(title, 100, game_title);
+        b = dialog(&box);
+        if (b == QUIT) return false;
         SDL_SetAtomicInt(&picked, 0);
         if (b == FILE_) SDL_ShowOpenFileDialog(on_pick, NULL, NULL, kinds, 2, NULL, false);
         else SDL_ShowOpenFolderDialog(on_pick, NULL, NULL, NULL, false);
@@ -507,6 +585,7 @@ int main(int argc, char **argv)
     win = SDL_CreateWindow(game_title, size_w, size_h,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (start_full ? SDL_WINDOW_FULLSCREEN : 0));
     if (!win) return fail(SDL_GetError());
+    about_menu();
     if (!video_init(SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL), mach.h))
         return fail("Direct3D 11 cannot be started.");
     {
@@ -594,6 +673,11 @@ int main(int argc, char **argv)
                 else if (c == SDLK_F10) change(ROW_INTEGER, 1);
                 else if (c == SDLK_P && !helping) { pause = !pause; note_show(pause ? "Paused" : NULL, 0); }
             }
+        }
+        if (about_wanted) {
+            about_wanted = false;
+            about();
+            t0 = SDL_GetPerformanceCounter();               /* the game has waited */
         }
         stop = pause || (helping && !shot);                 /* a test goes on, to take its picture */
         if (stop) sound_frames = 0;                         /* the silence is no gap */

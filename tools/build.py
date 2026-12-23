@@ -50,7 +50,7 @@ def deps_changed(obj, src, flags):
 
 
 def compile_all(jobs):
-    """jobs: (source, object, flags); compiles what changed, in parallel."""
+    """jobs: (source, object, flags); compiles what changed, in parallel (STRIKE_JOBS: how many at once)"""
     cc = tool('clang')
 
     def one(j):
@@ -63,7 +63,7 @@ def compile_all(jobs):
             open(obj + '.cmd', 'w').write(' '.join(flags))
         return src, r
     bad = False
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as ex:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('STRIKE_JOBS') or os.cpu_count())) as ex:
         for i, res in enumerate(ex.map(one, jobs)):
             if progress:
                 progress(i + 1, len(jobs))
@@ -202,13 +202,61 @@ def icon_of(game):
     return next((f for f in names if os.path.exists(f)), None)
 
 
+def comment(path, first, last):
+    """The part of a source file's comment from the line with `first` to the line with `last`"""
+    with open(path, encoding='utf-8') as f:
+        lines = f.read().splitlines()
+    a = next(i for i, l in enumerate(lines) if first in l)
+    b = next(i for i in range(a, len(lines)) if last in lines[i])
+    return '\n'.join(l.strip() for l in lines[a:b + 1])
+
+
+def licences(game):
+    """The text in the About box: this project's licence, and those of the parts that are compiled in."""
+    def read(*path):
+        with open(os.path.join(*path), encoding='utf-8', errors='replace') as f:
+            return f.read().replace('\f', '').strip()
+    title = games.GAMES[game][1]
+    ext = lambda name: sorted(glob.glob(os.path.join(EXT, name)))[-1]       # noqa: E731
+    parts = [('SDL 3 (https://libsdl.org), zlib license', read(ext('SDL3-3*'), 'LICENSE.txt')),
+             ('Source Sans 3, the font, SIL Open Font License', read(TP, 'fonts', 'LICENSE.md')),
+             ('stb_truetype (https://github.com/nothings/stb), MIT license',
+              comment(os.path.join(TP, 'stb', 'stb_truetype.h'), 'ALTERNATIVE A - MIT License', 'SOFTWARE.'))]
+    if games.GAMES[game][0] == 'dos':
+        parts += [('TinySoundFont (https://github.com/schellingb/TinySoundFont), MIT license',
+                   comment(os.path.join(TP, 'tsf', 'tsf.h'), 'Copyright (C) 2017', 'USE OR OTHER DEALINGS')),
+                  ('Nuked-SC55 (https://github.com/jcmoyer/Nuked-SC55) by nukeykt and J.C. Moyer, GNU General Public License', read(ext('Nuked-SC55-*'), 'LICENSE')),
+                  ('mt32emu (https://github.com/munt/munt) by Dean Beeler, Jerome Fisher and Sergey V. Mikayev, GNU Lesser General Public License 2.1 or later',
+                   read(ext('munt-*'), 'mt32emu', 'COPYING.LESSER.txt'))]
+    else:
+        parts += [('Musashi, the 68000 processor', 'Copyright 1998-2002 Karl Stenerud. Its terms are in third_party/musashi of this project\'s repository.'),
+                  ('Z80 processor', read(TP, 'z80', 'LICENSE')),
+                  ('Nuked OPN2, the sound chip, by nukeykt, GNU Lesser General Public License 2.1 or later', read(TP, 'nuked-opn2', 'LICENSE'))]
+    text = ('%s 64bit is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as '
+            'published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes '
+            'without any warranty. The license is below.\n\n'
+            'The license covers this project\'s own code. %s, its program and its data belong to their owners; this project is not affiliated '
+            'with them. This program was built from your own copy of the game: do not pass it on.\n\n'
+            'It also contains these parts, whose licenses follow at the end:\n\n%s\n\n\n%s' % (
+                title, title, '\n'.join('- ' + n for n, _ in parts), read(ROOT, 'LICENSE')))
+    for n, t in parts:
+        text += '\n\n\n' + '-' * 60 + '\n' + n + '\n' + '-' * 60 + '\n\n' + t
+    return text.replace('\n', '\r\n') + '\r\n'
+
+
 def icon_object(game):
-    """The icon, and the manifest: file names are UTF-8 for fopen(), so that folders of any name work."""
+    """The icon, the texts of the About box, and the manifest: file names are UTF-8 for fopen(), so that folders of any name work."""
     icon = icon_of(game)
     rc, res = (os.path.join(B, 'obj', 'host', 'icon-%s.%s' % (game, e)) for e in ('rc', 'o'))
     os.makedirs(os.path.dirname(rc), exist_ok=True)
     with open(rc, 'w', encoding='utf-8') as f:
         f.write(('1 ICON "%s.ico"\n' % game if icon else '') + '1 24 "app.manifest"\n')
+        if game in games.GAMES:                             # not the launcher
+            f.write('3 RCDATA "licences-%s.txt"\nSTRINGTABLE\nBEGIN\n 1 "%s"\n 2 "%s"\nEND\n' % (
+                game, games.VERSION, games.page(game)))
+    if game in games.GAMES:
+        with open(os.path.join(os.path.dirname(rc), 'licences-%s.txt' % game), 'w', encoding='utf-8', newline='') as f:
+            f.write(licences(game))
     shutil.copy2(os.path.join(ROOT, 'src', 'host', 'app.manifest'), os.path.dirname(rc))
     if icon:
         shutil.copy2(icon, os.path.join(os.path.dirname(rc), game + '.ico'))
@@ -264,7 +312,7 @@ def build(game, path, headless):
     inc = inc + ['-I' + os.path.join(sdl[-1], 'include')]
     jobs.append(font_job('Semibold', 'font_data', 'font'))
     inc.append('-I' + os.path.join(TP, 'stb'))
-    for s in ('video', 'note', 'input', 'options', 'main'):
+    for s in ('video', 'note', 'input', 'options', 'dialog', 'main'):
         jobs.append((os.path.join(ROOT, 'src', 'host', s + '.c'), os.path.join(B, 'obj', 'host', s + '.o'),
                      ['-O2'] + WARN + ['-I' + os.path.join(ROOT, 'src', 'host')] + inc[-2:]))
     s = machine + '_host'
@@ -275,7 +323,7 @@ def build(game, path, headless):
     os.makedirs(out, exist_ok=True)
     exe = os.path.join(out, game + '.exe')
     run([tool('clang++'), '-mwindows', '-o', exe] + objs + ['-L' + os.path.join(sdl[-1], 'lib'), '-lSDL3', '-ld3d11',
-                                                            '-ldxgi', '-ld3dcompiler_47', '-luuid', '-lbcrypt', '-static-libstdc++', '-static-libgcc'])
+                                                            '-ldxgi', '-ld3dcompiler_47', '-luuid', '-lgdi32', '-ladvapi32', '-lbcrypt', '-static-libstdc++', '-static-libgcc'])
     shutil.copy2(os.path.join(sdl[-1], 'bin', 'SDL3.dll'), out)
     with open(os.path.join(out, game + '.rom'), 'w', encoding='utf-8') as f:
         f.write(os.path.abspath(path) + '\n')

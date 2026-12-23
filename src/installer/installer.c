@@ -5,17 +5,22 @@
  *
  * Usage: Setup.exe                                                      with windows
  *        Setup.exe --quiet FILE [--to DIR] [--no-shortcuts]             without; the exit code tells: 0 good
- *        Setup.exe --uninstall DIR [--quiet]                            what Windows' list of apps calls */
+ *        Setup.exe --uninstall DIR [--quiet]                            what Windows' list of apps calls
+ *
+ * With PORTABLE it is the one program of the .zip for launchers: it builds the game at the first start, into a folder
+ * "data" beside itself (or --data DIR, or RECOMPLAUNCHER_DATA), and after that just runs it. Nothing is installed.
+ *        NAME.exe [--data DIR] [--game FILE]                            builds it if needed, then plays
+ *        NAME.exe --prepare --game FILE [--data DIR]                    builds only, without windows, for a launcher */
 #define COBJMACROS
 #define _WIN32_WINNT 0x0a00
 #include <windows.h>
-#include <commctrl.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <wchar.h>
+#include "../host/dialog.h"
 #include "installer_config.h"                       /* TITLE, NAME, KINDS, FILTER, VERSION */
 
 enum { LONG_PATH = 1024, DONE = 0, FAILED = 1, NOT_FOUND = 3, CANCELLED = 4 };
@@ -23,6 +28,11 @@ enum { LONG_PATH = 1024, DONE = 0, FAILED = 1, NOT_FOUND = 3, CANCELLED = 4 };
 
 static wchar_t work[LONG_PATH], target[LONG_PATH], source[LONG_PATH], self[LONG_PATH];
 static bool quiet, shortcuts = true;
+#ifdef PORTABLE
+static bool prepare;
+static wchar_t extra[LONG_PATH];                  /* options for the game itself */
+static const wchar_t *const program[] = {PROGRAMS};
+#endif
 
 /* what the working thread tells the window */
 static CRITICAL_SECTION lock;
@@ -31,12 +41,28 @@ static wchar_t text[300], why[1200], first[64];
 static volatile LONG ended, cancel;
 static HANDLE job;
 
+#ifdef PORTABLE
+static void say(const wchar_t *w)                   /* to the launcher */
+{
+    char s[2000];
+    DWORD n = (DWORD)WideCharToMultiByte(CP_UTF8, 0, w, -1, s, sizeof s, NULL, NULL);
+    if (n) WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, n - 1, &n, NULL);
+}
+#endif
+
 static void status(int p, const wchar_t *t)
 {
     EnterCriticalSection(&lock);
     if (p >= 0) percent = p;
     if (t) lstrcpynW(text, t, ARRAYSIZE(text));
     LeaveCriticalSection(&lock);
+#ifdef PORTABLE
+    if (prepare) {
+        wchar_t w[400];
+        swprintf(w, 400, L"progress %.2f %ls\n", percent / 100.0, text);
+        say(w);
+    }
+#endif
 }
 
 static void reason(const wchar_t *t)
@@ -224,7 +250,9 @@ static int install(void)
     swprintf(c, ARRAYSIZE(c), L"\"%ls\\python\\python.exe\" -u app\\tools\\setup.py install \"%ls\" \"%ls\"", work, source, target);
     if ((r = run(c, work)) != 0) return r == NOT_FOUND ? NOT_FOUND : FAILED;
     in(p, target, L"Uninstall.exe");
+#ifndef PORTABLE
     if (lstrcmpiW(p, self)) CopyFileW(self, p, FALSE);
+#endif
     if (shortcuts) registry();
     status(99, L"Tidying up");
     remove_tree(work);
@@ -244,53 +272,43 @@ static DWORD WINAPI worker(void *arg)
 }
 
 /* ---- windows */
-static int box(const wchar_t *head, const wchar_t *body, const TASKDIALOG_BUTTON *b, int n, PCWSTR icon, int standard)
+static const DialogButton CLOSE[] = {{IDCANCEL, L"Close", NULL}};
+
+static int box(const wchar_t *head, const wchar_t *body, const DialogButton *b, int n, int none, const wchar_t *icon)
 {
-    int r = IDCANCEL;
-    TASKDIALOGCONFIG t = {.cbSize = sizeof t, .dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | (n ? TDF_USE_COMMAND_LINKS : 0), .dwCommonButtons = standard,
-                          .pszWindowTitle = TITLE L" 64bit", .pszMainIcon = icon, .pszMainInstruction = head, .pszContent = body,
-                          .cButtons = (UINT)n, .pButtons = b};
-    if (!icon && FindResourceW(NULL, MAKEINTRESOURCEW(1), RT_GROUP_ICON)) {      /* the game's */
-        t.hInstance = GetModuleHandleW(NULL);
-        t.pszMainIcon = MAKEINTRESOURCEW(1);
-    }
-    TaskDialogIndirect(&t, &r, NULL, NULL);
-    return r;
+    Dialog d = {.title = TITLE L" 64bit", .head = head, .body = body, .button = b, .buttons = n, .cancel = none, .icon = icon};
+    return dialog(&d);
 }
 
-static HRESULT CALLBACK busy(HWND h, UINT msg, WPARAM w, LPARAM l, LONG_PTR ref)
+static bool busy(int *p, wchar_t *t, int size)
 {
-    static wchar_t shown[300];
-    (void)l; (void)ref;
-    if (msg == TDN_CREATED) { shown[0] = 0; SendMessageW(h, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 100)); }
-    if (msg == TDN_TIMER) {
-        if (ended) { SendMessageW(h, TDM_CLICK_BUTTON, IDCANCEL, 0); return S_OK; }
-        EnterCriticalSection(&lock);
-        SendMessageW(h, TDM_SET_PROGRESS_BAR_POS, (WPARAM)percent, 0);
-        if (wcscmp(shown, text)) { lstrcpynW(shown, text, ARRAYSIZE(shown)); SendMessageW(h, TDM_SET_ELEMENT_TEXT, TDE_CONTENT, (LPARAM)shown); }
-        LeaveCriticalSection(&lock);
+    EnterCriticalSection(&lock);
+    *p = min(max(percent, 0), 100);
+    lstrcpynW(t, cancel ? L"Stopping" : text, size);
+    LeaveCriticalSection(&lock);
+    return ended;
+}
+
+static bool stop(HWND h)
+{
+    static const DialogButton b[] = {{IDNO, L"Go on", NULL}, {IDYES, L"Stop", NULL}};
+    Dialog d = {.title = TITLE L" 64bit", .head = L"Stop the installation?", .button = b, .buttons = 2, .cancel = IDNO, .icon = (LPCWSTR)IDI_QUESTION, .owner = h};
+    if (!cancel && dialog(&d) == IDYES && !ended) {
+        InterlockedExchange(&cancel, 1);
+        TerminateJobObject(job, 1);
     }
-    if (msg == TDN_BUTTON_CLICKED && w == IDCANCEL && !ended) {
-        if (MessageBoxW(h, L"Stop the installation?", TITLE L" 64bit", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES && !ended) {
-            InterlockedExchange(&cancel, 1);
-            TerminateJobObject(job, 1);
-            SendMessageW(h, TDM_ENABLE_BUTTON, IDCANCEL, 0);
-        }
-        return S_FALSE;                             /* it closes when the work has ended */
-    }
-    return S_OK;
+    return false;                                   /* it closes when the work has ended */
 }
 
 static void work_window(void)
 {
-    TASKDIALOGCONFIG t = {.cbSize = sizeof t, .dwFlags = TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER | TDF_ALLOW_DIALOG_CANCELLATION | TDF_CAN_BE_MINIMIZED,
-                          .dwCommonButtons = TDCBF_CANCEL_BUTTON, .pszWindowTitle = TITLE L" 64bit", .pszMainInstruction = L"Installing " TITLE,
-                          .pszContent = L"Preparing", .pfCallback = busy, .cxWidth = 260,
-                          .pszFooter = L"This takes some minutes. You can go on using the computer."};
+    static const DialogButton b[] = {{IDCANCEL, L"Cancel", NULL}};
+    Dialog d = {.title = TITLE L" 64bit", .head = L"Installing " TITLE, .body = L"Preparing", .button = b, .buttons = 1, .cancel = IDCANCEL,
+                .foot = L"This takes some minutes. You can go on using the computer.", .poll = busy, .leave = stop};
     HANDLE th;
     ended = cancel = 0;
     th = CreateThread(NULL, 0, worker, NULL, 0, NULL);
-    TaskDialogIndirect(&t, NULL, NULL, NULL);
+    dialog(&d);
     WaitForSingleObject(th, INFINITE);
     CloseHandle(th);
 }
@@ -321,24 +339,25 @@ static bool choose(bool folder)
 static int windows(void)
 {
     enum { PICK = 100, FOLDER, PLAY, AGAIN, LOG };
-    static const TASKDIALOG_BUTTON ask[] = {
-        {PICK, L"Choose my game file\nIf you know where it is"}, {FOLDER, L"Search a folder for it\nFor example your Downloads folder"}};
-    static const TASKDIALOG_BUTTON good[] = {{PLAY, L"Play now"}, {IDCANCEL, L"Close"}};
-    static const TASKDIALOG_BUTTON bad[] = {{AGAIN, L"Try again\nWhat was downloaded is kept"}, {LOG, L"Show the details"}};
+    static const DialogButton ask[] = {
+        {PICK, L"Choose my game file", L"If you know where it is"}, {FOLDER, L"Search a folder for it", L"For example your Downloads folder"},
+        {IDCANCEL, L"Cancel", NULL}};
+    static const DialogButton good[] = {{PLAY, L"Play now", L""}, {IDCANCEL, L"Close", NULL}};
+    static const DialogButton bad[] = {{AGAIN, L"Try again", L"What was downloaded is kept"}, {LOG, L"Show the details", L""}, {IDCANCEL, L"Close", NULL}};
     const wchar_t *head = L"Install " TITLE;
     const wchar_t *body = L"You need your own copy of the game: " KINDS L"\n\nThe game is then built from it on this computer. About "
                           L"210 MB are downloaded for that, and removed afterwards.";
     wchar_t t[2000];
     int b;
     for (;;) {
-        b = box(head, body, ask, 2, NULL, TDCBF_CANCEL_BUTTON);
+        b = box(head, body, ask, 3, IDCANCEL, NULL);
         if (b != PICK && b != FOLDER) return CANCELLED;
         if (!choose(b == FOLDER)) continue;
         for (;;) {
             work_window();
             if (result != FAILED) break;
             swprintf(t, ARRAYSIZE(t), L"%ls", *why ? why : L"Something went wrong.");
-            b = box(L"The installation did not finish", t, bad, 2, TD_ERROR_ICON, TDCBF_CLOSE_BUTTON);
+            b = box(L"The installation did not finish", t, bad, 3, IDCANCEL, (LPCWSTR)IDI_ERROR);
             if (b == LOG) { in(t, work, L"setup.log"); ShellExecuteW(NULL, L"open", L"notepad.exe", t, NULL, SW_SHOWNORMAL); return FAILED; }
             if (b != AGAIN) return FAILED;
         }
@@ -347,8 +366,11 @@ static int windows(void)
         head = L"That is not the game file";
         body = L"This file or folder does not hold the version that is needed: " KINDS L"\n\nOther versions of the game do not work.";
     }
+#ifdef PORTABLE
+    return DONE;
+#endif
     if (box(TITLE L" is ready", L"You find it on the desktop and in the Start menu. In the game, F1 shows the settings and keys."
-            L"\n\nIf you play from a CD image, leave that file where it is.", good, 2, NULL, 0) == PLAY) {
+            L"\n\nIf you play from a CD image, leave that file where it is.", good, 2, IDCANCEL, NULL) == PLAY) {
         swprintf(t, ARRAYSIZE(t), L"%ls\\%ls.exe", target, first);
         ShellExecuteW(NULL, L"open", t, NULL, target, SW_SHOWNORMAL);
     }
@@ -380,16 +402,16 @@ static void unlink_in(const KNOWNFOLDERID *where)
 
 static int uninstall(void)
 {
+    static const DialogButton yes_no[] = {{IDYES, L"Remove", NULL}, {IDNO, L"Keep", NULL}};
     wchar_t p[LONG_PATH], w[300];
     char s[600];
     FILE *f;
     in(p, target, L"installed.txt");
     if (!(f = _wfopen(p, L"rb"))) {
-        if (!quiet) box(TITLE L" was not found", target, NULL, 0, TD_WARNING_ICON, TDCBF_CLOSE_BUTTON);
+        if (!quiet) box(TITLE L" was not found", target, CLOSE, 1, IDCANCEL, (LPCWSTR)IDI_WARNING);
         return FAILED;
     }
-    if (!quiet && box(L"Remove " TITLE L"?", L"Your settings and saved games stay in the folder of the game.", NULL, 0, TD_WARNING_ICON,
-                      TDCBF_YES_BUTTON | TDCBF_NO_BUTTON) != IDYES) { fclose(f); return CANCELLED; }
+    if (!quiet && box(L"Remove " TITLE L"?", L"Your settings and saved games stay in the folder of the game.", yes_no, 2, IDNO, NULL) != IDYES) { fclose(f); return CANCELLED; }
     while (fgets(s, sizeof s, f)) {
         MultiByteToWideChar(CP_UTF8, 0, s, -1, w, ARRAYSIZE(w));
         w[ARRAYSIZE(w) - 1] = 0;
@@ -410,7 +432,7 @@ static int uninstall(void)
         for (i = 0; i < 20 && !DeleteFileW(p) && GetLastError() != ERROR_FILE_NOT_FOUND; i++) Sleep(250);   /* it is just ending */
     }
     RemoveDirectoryW(target);                       /* only if nothing is left in it */
-    if (!quiet) box(TITLE L" was removed", PathFileExistsW(target) ? target : NULL, NULL, 0, TD_INFORMATION_ICON, TDCBF_CLOSE_BUTTON);
+    if (!quiet) box(TITLE L" was removed", PathFileExistsW(target) ? target : NULL, CLOSE, 1, IDCANCEL, NULL);
     return DONE;
 }
 
@@ -431,6 +453,70 @@ static int from_copy(void)
     return DONE;
 }
 
+#ifdef PORTABLE
+/* built.txt: this program's version and the copy the game was built from */
+static bool built(const wchar_t *file, bool write)
+{
+    wchar_t p[LONG_PATH], now[LONG_PATH + 100];
+    char a[4 * LONG_PATH], b[4 * LONG_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA d = {0};
+    size_t n;
+    FILE *f;
+    in(p, target, L"built.txt");
+    if (*file && !GetFileAttributesExW(file, GetFileExInfoStandard, &d)) return false;
+    swprintf(now, ARRAYSIZE(now), L"%ls\n%ls\n%lu", VERSION, file, d.nFileSizeLow);
+    WideCharToMultiByte(CP_UTF8, 0, now, -1, a, sizeof a, NULL, NULL);
+    if (!(f = _wfopen(p, write ? L"wb" : L"rb"))) return false;
+    if (write) { n = fwrite(a, 1, strlen(a), f); return fclose(f) == 0 && n == strlen(a); }
+    n = fread(b, 1, sizeof b - 1, f);
+    b[n] = 0;
+    fclose(f);
+    if (*file) return !strcmp(a, b);
+    return !strncmp(a, b, strlen(a) - 2);           /* any copy: only the version counts */
+}
+
+static int play(void)
+{
+    wchar_t exe[LONG_PATH], c[2 * LONG_PATH + 2];
+    STARTUPINFOW si = {.cb = sizeof si};
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(program); i++) {
+        swprintf(exe, LONG_PATH, L"%ls\\%ls.exe", target, *first ? first : program[i]);
+        if (PathFileExistsW(exe)) break;
+    }
+    swprintf(c, ARRAYSIZE(c), L"\"%ls\"%ls", exe, extra);
+    if (!CreateProcessW(exe, c, NULL, NULL, FALSE, 0, NULL, target, &si, &pi)) return FAILED;
+    AllowSetForegroundWindow(pi.dwProcessId);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &code);
+    return (int)code;
+}
+
+static int portable(void)
+{
+    wchar_t p[LONG_PATH];
+    int r;
+    if (built(source, false)) {
+        if (prepare) { say(L"progress 1 Already built\n"); return DONE; }
+        return play();
+    }
+    in(p, target, L"built.txt");
+    DeleteFileW(p);
+    if (!prepare) {
+        if ((r = windows()) != DONE) return r;
+        return built(source, true) ? play() : FAILED;
+    }
+    if (!*source) { say(L"wrong-input game Choose your copy of the game.\n"); return NOT_FOUND; }
+    r = install();
+    if (r == DONE) return built(source, true) ? DONE : FAILED;
+    if (r == NOT_FOUND) say(L"wrong-input game This is not the version that is needed: " KINDS L"\n");
+    else { say(*why ? why : L"The build did not finish."); say(L"\n"); }
+    return r;
+}
+#endif
+
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     int argc = 0, i, r;
@@ -446,8 +532,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &dir))) return FAILED;
     swprintf(work, LONG_PATH, L"%ls\\StrikeSeries64\\" NAME, dir);
     swprintf(target, LONG_PATH, L"%ls\\Programs\\" TITLE L" 64bit", dir);
+#ifdef PORTABLE
+    shortcuts = false;
+    if (!GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", target, LONG_PATH - 20)) {
+        lstrcpynW(target, self, LONG_PATH - 20);
+        PathRemoveFileSpecW(target);
+        wcscat(target, L"\\data");
+    } else if (GetTempPathW(LONG_PATH - 20, work)) wcscat(work, L"b");      /* the launcher's own, on the game's drive */
+#endif
     for (i = 1; i < argc; i++) {
         bool more = i + 1 < argc;
+#ifdef PORTABLE
+        if (!wcscmp(argv[i], L"--prepare")) { prepare = quiet = true; continue; }
+        if (!wcscmp(argv[i], L"--data") && more) { lstrcpynW(target, argv[++i], LONG_PATH - 20); continue; }
+        if (!wcscmp(argv[i], L"--game") && more) { lstrcpynW(source, argv[++i], LONG_PATH); continue; }
+        if (wcslen(extra) + wcslen(argv[i]) + 4 < LONG_PATH && !wcschr(argv[i], L'"')) {
+            wcscat(extra, L" \"");
+            wcscat(extra, argv[i]);
+            wcscat(extra, L"\"");
+        }
+        continue;
+#endif
         if (!wcscmp(argv[i], L"--quiet")) { quiet = true; if (!remove && more) lstrcpynW(source, argv[++i], LONG_PATH); }
         else if (!wcscmp(argv[i], L"--to") && more) lstrcpynW(target, argv[++i], LONG_PATH);
         else if (!wcscmp(argv[i], L"--no-shortcuts")) shortcuts = false;
@@ -457,7 +562,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (remove) return (r = from_copy()) >= 0 ? r : uninstall();
     one = CreateMutexW(NULL, TRUE, L"StrikeSeries64-" NAME L"-Setup");
     if (one && GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (!quiet) box(L"The installation is running already", NULL, NULL, 0, TD_INFORMATION_ICON, TDCBF_CLOSE_BUTTON);
+        if (!quiet) box(L"The installation is running already", NULL, CLOSE, 1, IDCANCEL, (LPCWSTR)IDI_INFORMATION);
         return FAILED;
     }
     SetEnvironmentVariableW(L"PYTHONHOME", NULL);   /* another Python's settings are not for this one */
@@ -467,6 +572,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     SetEnvironmentVariableW(L"PYTHONNOUSERSITE", L"1");
     job = CreateJobObjectW(NULL, NULL);
     SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+#ifdef PORTABLE
+    wcscat(target, L"\\game");
+    return portable();
+#endif
     if (!quiet) return windows();
     return install();
 }
