@@ -19,6 +19,7 @@
 #include "scene.h"
 #include "view.h"
 #include "tour.h"
+#include "sample.h"
 
 static struct { uint32_t from, to; uint16_t b; } in[1024];
 static int nin;
@@ -190,6 +191,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--poke")) { if (npoke == 16 || sscanf(argv[++a], "%u:%x:%x", &poke[npoke].at, &poke[npoke].a, &poke[npoke].v) != 3) return 2; npoke++; }
         else if (!strcmp(argv[a], "--hold")) { if (nhold == 4 || sscanf(argv[++a], "%u:%x:%x", &hold[nhold].at, &hold[nhold].a, &hold[nhold].v) != 3) return 2; nhold++; }
         else if (!strcmp(argv[a], "--tour")) { if (sscanf(argv[++a], "%u:%d:%d:%x:%u:%d", &t.from, &tour.speed, &tour.row, &t.at, &t.off, &tour.first) < 5 || tour.speed < 1 || tour.row < 1) return 2; }
+        else if (!strcmp(argv[a], "--extra")) gen_extra = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--zoom")) view_opt.zoom = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--trace")) { tfrom = (uint32_t)strtoul(argv[++a], &te, 10); tto = (uint32_t)strtoul(te + 1, &te, 10); tfile = te + 1; }
         else if (!strcmp(argv[a], "--dump")) { dat = (uint32_t)strtoul(argv[++a], &te, 10); dfile = te + 1; }
@@ -216,10 +218,14 @@ int main(int argc, char **argv)
     fclose(f);
     if (!gen_init(rom, (size_t)n)) { fprintf(stderr, "not the cartridge this program was made from\n"); return 1; }
     if (wav && (fw = fopen(wav, "wb"))) fseek(fw, 44, SEEK_SET);
+#ifdef SOUND_THREAD
+    gen_sound_wait = true;
+#endif
     t0 = clock();
     for (i = 0; i < frames; i++) {
         static int16_t s[4096];
         int k;
+        sample_frame(i);
         gen_pad[0] = 0;
         for (k = 0; k < nin; k++) if (i >= in[k].from && i < in[k].to) gen_pad[0] |= in[k].b;
         for (k = 0; k < npoke; k++) if (poke[k].at == i) WW(poke[k].a, poke[k].v);
@@ -230,6 +236,7 @@ int main(int argc, char **argv)
         if (tfile && i == tfrom) { gen_trace = fopen(tfile, "w"); gen_interp_only = true; }
         if (tfile && i == tto) { fclose(gen_trace); gen_trace = NULL; gen_interp_only = false; }
         gen_frame();
+        if (getenv("TICKS") && gen_frame_no % 60 == 0) { static unsigned o; fprintf(stderr, "%u:%u ", gen_frame_no, scene_late - o); o = scene_late; }
         if (steps_dir) steps(gen_frame_no == steps_at ? steps_dir : NULL);
         if (dfile && gen_frame_no == dat && (f = fopen(dfile, "wb"))) {
             fwrite(g_ram, 1, 0x10000, f);
@@ -243,12 +250,14 @@ int main(int argc, char **argv)
         if (shots && gen_frame_no % every == 0) shot(shots);
         if (hash && gen_frame_no % hash == 0) printf("%u %08x\n", gen_frame_no, gen_state_hash());
     }
+    sample_end();
     {
         const uint32_t *m;
         int k, c = gen_misses(&m);
         double s = (double)(clock() - t0) / CLOCKS_PER_SEC;
         fprintf(stderr, "%u frames in %.2f s (%.0f a second), pc %06x, %d addresses interpreted\n", frames, s,
                 frames / (s > 0 ? s : 1), M.pc, c);
+        if (scene_ticks) fprintf(stderr, "%u ticks in time, %u frames without one\n", scene_ticks, scene_late);
         tour_report(stderr);
         if (view_count) fprintf(stderr, "%u views, %.2f ms each, %u with a message\n", view_count,
                                 1000.0 * (double)view_time / CLOCKS_PER_SEC / view_count, view_message);

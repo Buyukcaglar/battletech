@@ -7,7 +7,7 @@
 #include <string.h>
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
-#pragma clang diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-function"
 #include "stb_truetype.h"
 #include "note.h"
 #include "video.h"
@@ -21,6 +21,13 @@ enum { ROWS = 24 };
 #define INK 0xffeef2f6u
 #define DIM 0xff93a1b0u
 #define GOLD 0xffffb84du
+#ifdef __vita__                                  /* no keys to name, and their column goes */
+enum { CONSOLE = 1 };
+#define SETTING_X 0
+#else
+enum { CONSOLE = 0 };
+#define SETTING_X u * 6.6f
+#endif
 
 static uint32_t px[VIDEO_NOTE * VIDEO_NOTE];
 static int pw, ph;
@@ -43,6 +50,7 @@ static void dot(int x, int y, uint32_t c, float cover)
     int s;
     if (x < 0 || y < 0 || x >= pw || y >= ph || a <= 0) return;
     p = &px[y * pw + x];
+    if (cover >= 1 && (c >> 24 == 255 || !*p)) { *p = c; return; }
     b = (float)(*p >> 24) / 255 * (1 - a);
     o = a + b;
     for (s = 0; s < 24; s += 8) r |= (uint32_t)(((float)(c >> s & 255) * a + (float)(*p >> s & 255) * b) / o + 0.5f) << s;
@@ -60,7 +68,9 @@ static void box(float x0, float y0, float x1, float y1, float r, uint32_t c, uin
         for (s = 0; s < 32; s += 8) m |= (uint32_t)((float)(c >> s & 255) * (1 - t) + (float)(d >> s & 255) * t + 0.5f) << s;
         for (x = (int)(x0 - soft); (float)x < x1 + soft; x++) {
             float qx = fabsf((float)x + 0.5f - cx) - hw, qy = fabsf((float)y + 0.5f - cy) - hh;
-            float dist = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
+            float dist;
+            if (qx <= 0 && qy <= 0 && fmaxf(qx, qy) - r <= -0.5f * soft) { dot(x, y, m, 1); continue; }
+            dist = hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
             dot(x, y, m, fminf(fmaxf(0.5f - dist / soft, 0), 1));
         }
     }
@@ -120,6 +130,64 @@ static void clear(float w, float h)
     memset(px, 0, (size_t)pw * (size_t)ph * 4);
 }
 
+static struct { const char *text; char head[64], foot[80]; int first; bool open; } big;
+static int *line_at, lines_n, line_room;        /* where the lines of big.text begin */
+
+static void break_lines(float width, float size)
+{
+    const float scale = stbtt_ScaleForPixelHeight(&font, size * 1.25f);
+    const char *s = big.text, *from = s, *blank = NULL;
+    float x = 0;
+    lines_n = 0;
+#define LINE(p) do { if (lines_n == line_room) line_at = realloc(line_at, (size_t)(line_room = line_room * 2 + 256) * sizeof *line_at); \
+                     line_at[lines_n++] = (int)((p) - big.text); } while (0)
+    LINE(s);
+    while (*s) {
+        const char *was = s;
+        int ch = letter(&s), adv, lsb;
+        if (ch == '\n') { LINE(s); from = s; blank = NULL; x = 0; continue; }
+        if (ch == ' ') blank = s;
+        stbtt_GetCodepointHMetrics(&font, ch, &adv, &lsb);
+        x += (float)adv * scale;
+        if (x > width && ch != ' ') {
+            s = blank && blank > from ? blank : was > from ? was : s;
+            LINE(s);
+            from = s; blank = NULL; x = 0;
+        }
+    }
+#undef LINE
+}
+
+static void draw_text(int window_w, int window_h)
+{
+    static const char *broken;
+    const float u = fmaxf((float)window_h / 30, 13), m = u * 0.4f, w = (float)window_w - 2 * (float)VIDEO_NOTE_AT(window_h), h = (float)window_h - 2 * (float)VIDEO_NOTE_AT(window_h);
+    const float size = u * 0.92f, step = u * 1.32f, top = u * 3.4f;
+    const int fit = (int)((h - top - u * 2.2f) / step);
+    char one[512];
+    int i;
+    clear(w, h);
+    if (broken != big.text) { break_lines(w - 2 * m - u * 2.4f, size); broken = big.text; }
+    if (big.first > lines_n - fit) big.first = lines_n - fit;
+    if (big.first < 0) big.first = 0;
+    box(m, m, w - m, h - m, u * 0.7f, 0xff3b4755u, 0xff222b35u, 1);
+    box(m + 1, m + 1, w - m - 1, h - m - 1, u * 0.68f, 0xff1b232du, 0xff0f151cu, 1);
+    box(m + u * 1.1f, u * 1.4f, m + u * 1.3f, u * 2.6f, u * 0.1f, GOLD, 0xfff07f2eu, 1);
+    words(big.head, m + u * 1.8f, u * 2, u * 1.35f, INK);
+    for (i = 0; i < fit && big.first + i < lines_n; i++) {
+        const int a = line_at[big.first + i], b = big.first + i + 1 < lines_n ? line_at[big.first + i + 1] : a + (int)strlen(big.text + a);
+        snprintf(one, sizeof one, "%.*s", b - a, big.text + a);
+        one[strcspn(one, "\n")] = 0;
+        words(one, m + u * 1.2f, top + step * ((float)i + 0.5f), size, INK);
+    }
+    if (lines_n > fit) {                         /* where in the text this is */
+        const float y0 = top, y1 = top + step * (float)fit, k = (y1 - y0) / (float)lines_n;
+        box(w - m - u * 0.6f, y0, w - m - u * 0.4f, y1, u * 0.1f, 0xff2c3540u, 0xff2c3540u, 1);
+        box(w - m - u * 0.6f, y0 + k * (float)big.first, w - m - u * 0.4f, fmaxf(y0 + k * (float)(big.first + fit), y0 + k * (float)big.first + u * 0.4f), u * 0.1f, GOLD, GOLD, 1);
+    }
+    words(big.foot, m + u * 1.2f, h - m - u * 0.95f, u * 0.8f, DIM);
+}
+
 static void draw_line(int window_h)
 {
     float u = fmaxf((float)window_h / 36, 13), w = words(text, 0, 0, u, 0) + u * 1.9f, m = u * 0.4f;
@@ -168,11 +236,11 @@ static void draw_panel(int window_w, int window_h)
             c = y + u * 0.6f;
             if (page) {
                 words("ACTION", x, c, u * 0.68f, GOLD);
-                words("KEYBOARD", x + u * 10.0f, c, u * 0.68f, GOLD);
-                words("CONTROLLER", x + u * 16.2f, c, u * 0.68f, GOLD);
+                if (!CONSOLE) words("KEYBOARD", x + u * 10.0f, c, u * 0.68f, GOLD);
+                words(CONSOLE ? "BUTTON" : "CONTROLLER", x + u * 16.2f, c, u * 0.68f, GOLD);
             } else {
-                words("KEY", x, c, u * 0.68f, GOLD);
-                words("SETTING", x + u * 6.6f, c, u * 0.68f, GOLD);
+                if (!CONSOLE) words("KEY", x, c, u * 0.68f, GOLD);
+                words("SETTING", x + SETTING_X, c, u * 0.68f, GOLD);
             }
             box(x, c + u * 0.6f, r, c + u * 0.6f + 1, 0, 0xff34404du, 0xff34404du, 1);
             y += u * 1.5f;
@@ -187,15 +255,15 @@ static void draw_panel(int window_w, int window_h)
         if (page) {
             words(list[i].label, x, c, u * 0.95f, ink);
             if (list[i].kind == NOTE_BIND) {
-                if (list[i].wait) words("Press a key or a button\xe2\x80\xa6", x + u * 10.0f, c, u * 0.9f, GOLD);
+                if (list[i].wait) words(CONSOLE ? "Press a button\xe2\x80\xa6" : "Press a key or a button\xe2\x80\xa6", x + u * 10.0f, c, u * 0.9f, GOLD);
                 else {
-                    caps(list[i].keys, x + u * 10.0f, c, u, false);
+                    if (!CONSOLE) caps(list[i].keys, x + u * 10.0f, c, u, false);
                     caps(list[i].pad, x + u * 16.2f, c, u, false);
                 }
             }
         } else {
-            caps(list[i].keys, x, c, u, list[i].dead);
-            words(list[i].label, x + u * 6.6f, c, u * 0.95f, ink);
+            if (!CONSOLE) caps(list[i].keys, x, c, u, list[i].dead);
+            words(list[i].label, x + SETTING_X, c, u * 0.95f, ink);
         }
         if (list[i].dead) words("not in this game yet", r - words("not in this game yet", 0, 0, u * 0.8f, 0), c, u * 0.8f, DIM);
         else if (list[i].kind == NOTE_SWITCH) {
@@ -226,9 +294,15 @@ static void draw_panel(int window_w, int window_h)
         if (b) words(b, x, c + u * 1.1f, u * 0.82f, INK);
         y += u * 3.0f;
         box(x, y - 0.5f, r, y + 0.5f, 0, 0xff34404du, 0xff34404du, 1);
+#ifdef __vita__
+        words(page ? "\xe2\x86\x91 \xe2\x86\x93  choose     Cross  set anew     L  Settings"
+                   : "\xe2\x86\x91 \xe2\x86\x93  choose     \xe2\x86\x90 \xe2\x86\x92  change     R  Controls", x, y + u * 0.72f, u * 0.74f, DIM);
+        words("Circle  close", r - words("Circle  close", 0, 0, u * 0.74f, 0), y + u * 0.72f, u * 0.74f, DIM);
+#else
         words(page ? "\xe2\x86\x91 \xe2\x86\x93  choose     Enter  set anew     Tab  Settings"
                    : "\xe2\x86\x91 \xe2\x86\x93  choose     \xe2\x86\x90 \xe2\x86\x92  change     Tab  Controls", x, y + u * 0.72f, u * 0.74f, DIM);
         words("F1  close", r - words("F1  close", 0, 0, u * 0.74f, 0), y + u * 0.72f, u * 0.74f, DIM);
+#endif
     }
 }
 
@@ -265,6 +339,22 @@ void note_panel(const char *t, int which, const NoteRow *l, int count, int chose
     text[0] = 0;
 }
 
+int note_text(const char *head, const char *t, int first, const char *foot)
+{
+    big.open = head != NULL;
+    fresh = true;
+    if (!head) return 0;
+    if (!font.data) stbtt_InitFont(&font, font_data, 0);
+    snprintf(big.head, sizeof big.head, "%s", head);
+    snprintf(big.foot, sizeof big.foot, "%s", foot);
+    big.text = t;
+    big.first = first;
+    if (lines_n && first > lines_n - 14) big.first = first = lines_n > 14 ? lines_n - 14 : 0;
+    if (first < 0) big.first = first = 0;
+    return first;
+}
+bool note_text_open(void) { return big.open; }
+
 void note_panel_close(void) { if (open) { open = false; fresh = true; } }
 
 int note_row_at(float x, float y)
@@ -291,16 +381,17 @@ void note_update(double now, int window_w, int window_h)
     if (fresh || (shown && (window_h != drawn_h || window_w != drawn_w))) {
         if (fresh) end = left > 0 ? now + left : 0;
         fresh = false;
-        shown = open || text[0];
+        shown = big.open || open || text[0];
         drawn_w = window_w;
         drawn_h = window_h;
         if (shown && !font.data && !stbtt_InitFont(&font, font_data, 0)) shown = false;
         if (shown) {
-            if (open) draw_panel(window_w, window_h);
+            if (big.open) draw_text(window_w, window_h);
+            else if (open) draw_panel(window_w, window_h);
             else draw_line(window_h);
             video_note(px, pw, ph);
         } else video_note(NULL, 0, 0);
-    } else if (shown && !open && end > 0 && now > end) {
+    } else if (shown && !open && !big.open && end > 0 && now > end) {
         shown = false;
         text[0] = 0;
         video_note(NULL, 0, 0);

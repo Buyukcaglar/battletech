@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "genesis.h"
+#include "view.h"
 
 /* for view.c */
 #define SCENE_PIC_W vdp_pic_w
@@ -69,6 +70,9 @@ typedef struct SceneMap {
 /* ---- scene_GAME.c */
 extern const bool scene_exists;
 bool scene_now(SceneWhere *w);           /* true: the world is shown and the game has finished a tick */
+extern const bool scene_slows;           /* the console was too slow for this game, and scene_working helps */
+bool scene_working(void);                /* the game computes a tick now, and more processor time would make it ready sooner */
+extern unsigned scene_ticks, scene_late; /* ticks ready in time; frames in which one was not */
 bool scene_busy(void);                   /* when scene_now is false: the game is still at a tick (not at a screen) */
 bool scene_view(SceneView *v);           /* between gen_borrow and gen_return: fills v (x, y set, multiples of 8) */
 
@@ -86,6 +90,6 @@ bool scene_take(Scene *s, int x, int y, int w, int h);
 void scene_colors(Scene *s);
 /* Draws w x h pixels that are 1/k of the game's, from x, y (in these small pixels, too). Things are shown the part t
  * (0..1) of their way from where they were a tick ago. */
-void scene_draw(const Scene *s, double t, int k, int x, int y, int w, int h, uint32_t *out, int pitch);
+void scene_draw(const Scene *s, double t, int k, int x, int y, int w, int h, ViewPixel *out, int pitch);
 
 #endif

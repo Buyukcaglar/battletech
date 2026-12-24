@@ -3,7 +3,7 @@
  *
  * Usage: GAME.exe [FILE] [--fullscreen] [--crt 0|1|2] [--shape tv|square] [--integer] [--scale N] [--size WxH] [--mute]
  *                 [--wide 0|1] [--smooth 0|1] [--zoom STEPS]
- *                 [--input LIST --shot FRAME:FILE --exit FRAME --poke FRAME:ADDR:WORD --vpad --key FRAME:NAME,Alt+NAME,@X:Y,#BUTTON..]   (these are for tests)
+ *                 [--input LIST --shot FRAME:FILE.. --exit FRAME --poke FRAME:ADDR:WORD --vpad --key FRAME:NAME,Alt+NAME,@X:Y,#BUTTON..]   (these are for tests)
  *        GAME.exe --check | --find PATH | --cover FILE   (no window, the answer is the exit code, 0 good)
  * FILE: the cartridge, or the folder of a DOS game. Without it: the path in GAME.rom beside the program, else what lies
  * there. Settings changed by key are kept in GAME.ini there.
@@ -14,10 +14,20 @@
 #define _WIN32_WINNT 0x0a00
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <stdatomic.h>
+#include "par.h"
+#include "../vita/vita.h"
+extern const char game_version[], game_page[], game_terms[];     /* made by tools/build_vita.py, as vita_data, */
+extern const char vita_data[];                                   /* the folder for the game's file, settings and saves */
+#else
 #include <windows.h>
+#include "dialog.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
-#include "dialog.h"
 #include "input.h"
 #include "machine.h"
 #include "note.h"
@@ -35,26 +45,32 @@ static char base[1024];
 static void ini_path(char *p, size_t n, const char *ext) { snprintf(p, n, "%s%s%s", base, game_id, ext); }
 
 int mach_canvas;
+bool mach_slow;
 static bool start_full;
 static int scale = 3;
 static void settings(bool save)
 {
     char p[1200];
-    Options o = {opt, view_opt, start_full, mach_canvas, scale};
+    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, scale};
     ini_path(p, sizeof p, ".ini");
     if (save) { options_save(p, &o); return; }
     options_load(p, &o);
-    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; scale = o.scale;
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; scale = o.scale;
 }
 
 static bool helping;
 static float screen_hz;
+#ifdef __vita__
+enum { mach_console = 1 };
+#else
+enum { mach_console = 0 };
+#endif
 
 static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
+enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
 static bool about_wanted;
 
@@ -84,32 +100,55 @@ static void help_controls(void)
         }
     }
     i = bind_row[chosen];
+#ifdef __vita__
+    if (wait >= 0) about = "A button in use elsewhere changes places.\nTouch the screen: leave it as it is.";
+#else
     if (wait >= 0) about = wait == ACT_PANEL ? "Press a button of the controller.\nEsc: leave it as it is." :
                            "A key or button in use elsewhere changes places.\nEsc: leave it as it is.";
+#endif
     else if (i == BIND_STICK) about = "This stick works as a second direction pad.";
-    else if (i == BIND_RESET) about = "Enter: keys and buttons of this game as they were\nat first.";
+    else if (i == BIND_RESET) about = "The buttons of this game as they were at first.";
     else if (*input_about(i)) about = input_about(i);
+#ifdef __vita__
+    else about = "";
+#else
     else if (*mach.notes[0]) about = mach.notes[pads[0] ? 1 : 0];
     else about = pads[0] ? "" : "No controller is connected: the names here are\nthose of an Xbox controller.";
+#endif
     note_panel(game_title, 1, rows, bind_rows, chosen, about);
 }
 
-/* ROW_CANVAS is only for games that know the Sound Canvas; in the others the next row moves up */
-static int setting_rows(void) { return mach.roland ? ROW_COUNT : ROW_COUNT - 1; }
-static int row_at(int place) { return place >= ROW_CANVAS && !mach.roland ? place + 1 : place; }
-static int place_of(int row) { return row > ROW_CANVAS && !mach.roland ? row - 1 : row; }
+/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW for the one that was slow at times, and a console has no windows; the next rows move up */
+static bool hidden(int row)
+{
+#ifdef __vita__
+    if (row == ROW_FULL) return true;
+#endif
+    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows());
+}
+static int place_of(int row) { int i, n = 0; for (i = 0; i < row; i++) n += !hidden(i); return n; }
+static int setting_rows(void) { return place_of(ROW_COUNT); }
+static int row_at(int place) { int i; for (i = 0; i < ROW_COUNT; i++) if (!hidden(i) && !place--) return i; return ROW_ABOUT; }
 
 static void help(void)
 {
     static const char *const about[ROW_COUNT] = {
         "Shows more of the map at the sides,\ninstead of black bars.",
         "Draws steps between the game's pictures, so that\nflying and scrolling look smoother.",
+#ifdef __vita__
+        "Off, the lines of a television, or a full picture tube\nwith glow and curved glass.",
+        "",
+        "Enlarges by 2 only: all pixels are equally large,\nbut the picture does not fill the screen.",
+        "Also the right stick, up and down. Below 100% more\nof the map is visible. Cross goes back to 100%.",
+#else
         "Off, the lines of a television, or a full picture tube\nwith mask, glow and curved glass.",
         "",
         "Enlarges by 2, 3, 4... only: all pixels are equally\nlarge, but the picture may not fill the window.",
         "Also Ctrl with + and \xe2\x80\x93. Below 100% more of the map\nis visible. Enter here goes back to 100%.",
+#endif
         "Borderless, at the size of the desktop.",
         "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program.",
+        "On, the game becomes slower with many enemies around,\nas on a real Genesis. Off, it keeps its speed.",
         "The version, the project's page and the licences."};
     static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
     const bool world = scene_exists;
@@ -122,15 +161,18 @@ static void help(void)
         {"Mouse\xc2\xa0wheel", "Zoom", zoom_text(), NOTE_CHOICE, false, !world, NULL, false},
         {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
         {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false},
+        {NULL, "Console slowdown", NULL, NOTE_SWITCH, mach_slow, false, NULL, false},
         {NULL, "About", NULL, NOTE_DO, false, false, NULL, false}};
     char t[200];
-    int on = row_at(chosen);
+    int i, on = row_at(chosen);
     if (page) { help_controls(); return; }
-    if (!mach.roland) rows[ROW_CANVAS] = rows[ROW_ABOUT];
+    for (i = 0; i < setting_rows(); i++) rows[i] = rows[row_at(i)];
     snprintf(t, sizeof t, "%s", about[on]);
     if (on == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
+#ifndef __vita__
     if (on == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
         snprintf(t, sizeof t, "Draws steps between the game's pictures.\nHardly visible here: this screen has only %.0f Hz.", screen_hz);
+#endif
     note_panel(game_title, 0, rows, setting_rows(), chosen, t);
 }
 
@@ -160,7 +202,7 @@ static void change(int which, int dir)
     case ROW_SMOOTH:
         if (scene_exists) view_opt.smooth = !view_opt.smooth;
         snprintf(t, sizeof t, "on (hardly visible at this screen's %.0f Hz)", screen_hz);
-        announce("Smooth motion", !scene_exists ? none : !view_opt.smooth ? "off" : screen_hz > 0 && screen_hz < 70 ? t : "on");
+        announce("Smooth motion", !scene_exists ? none : !view_opt.smooth ? "off" : mach_console ? "on" : screen_hz > 0 && screen_hz < 70 ? t : "on");
         break;
     case ROW_CRT:
         opt.crt = (opt.crt + (dir < 0 ? CRT_COUNT - 1 : 1)) % CRT_COUNT;
@@ -185,6 +227,10 @@ static void change(int which, int dir)
         break;                                              /* the panel follows by the window's event */
     case ROW_CANVAS:
         mach_canvas = (mach_canvas + (dir < 0 ? 2 : 1)) % 3;
+        help();
+        break;
+    case ROW_SLOW:
+        mach_slow = !mach_slow;
         help();
         break;
     }
@@ -249,14 +295,55 @@ static void panel_pad(const SDL_Event *e)
     }
 }
 
+#ifdef __vita__
+/* ---- The game has a thread and a core for itself, so that a tick that takes long holds up no picture. It goes by its own
+ * clock and leaves here what the main loop, which draws at every blank of the screen, cannot take from the scenes. */
+static struct {
+    uint32_t own[480][640], over[240][320];                 /* the game's own picture, where it shows no world; the texts in front */
+    const uint32_t *over_px;                                /* over, or where the machine keeps it */
+    int w, h, over_h;
+    unsigned frame;                                         /* the last that is complete, and when it was due */
+    double due;
+} left_;
+static atomic_bool game_stop, game_over, game_rests;
+static atomic_uint game_pad[2];
+static const char *game_input;                              /* tests */
+static unsigned poke_at, poke_a, poke_v;
+
+#endif
+
 /* the world, or the game's own picture, `ahead` frames after the last one */
 static void show(double ahead, int win_w, int win_h)
 {
+#ifdef __vita__
+    ViewPixel *px = video_buffer();
+    const uint64_t t0 = vita_us();
+#else
     static uint32_t px[VIEW_MAX_W * VIEW_MAX_H];
+#endif
     int w, h, k;
     const uint32_t *p;
     int pitch, h0;
     view_shape((double)win_w / win_h / (opt.tv_shape ? PIXEL_SHAPE : 1));
+#ifdef __vita__
+    par_lock(LOCK_DRAW);
+    if (view_draw(ahead, win_h, px, VIEW_MAX_W, &w, &h, &k)) {
+        (void)p; (void)pitch;
+        par_lock(LOCK_VIEW);
+        h0 = left_.over_h;
+        video_overlay(h0 ? left_.over_px : NULL, 320, h0);
+        par_unlock(LOCK_VIEW);
+        video_world(view_colors, w, h, k);
+        vita_count(COUNT_VIEW, vita_us() - t0);
+    } else {
+        par_lock(LOCK_VIEW);
+        video_overlay(NULL, 0, 0);
+        if (left_.w) video_picture(left_.own[0], 640, left_.w, left_.h, 1, false);
+        par_unlock(LOCK_VIEW);
+    }
+    par_unlock(LOCK_DRAW);
+    return;
+#endif
     if (!view_draw(ahead, win_h, px, VIEW_MAX_W, &w, &h, &k)) {
         video_overlay(NULL, 0, 0);
         p = mach_picture(&pitch, &w, &h);
@@ -265,9 +352,81 @@ static void show(double ahead, int win_w, int win_h)
     }
     p = mach_overlay(&h0);
     video_overlay(p, 320, h0);
+#ifndef __vita__
     video_picture(px, VIEW_MAX_W, w, h, k, true);
+#endif
 }
 
+static SDL_AudioStream *audio;
+static unsigned gaps, sound_frames;
+
+#ifdef __vita__
+/* A message on the whole screen. False: the player leaves. until: looked at twice a second, true ends it, too. */
+static bool message(const char *head, const char *text, bool (*until)(void))
+{
+    Uint64 next = 0;
+    note_text(head, text, 0, until ? "" : "Circle  close");
+    for (;;) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_QUIT) return false;
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED && !pads[0]) pads[0] = SDL_OpenGamepad(e.gdevice.which);
+            if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST && !until) { note_text(NULL, NULL, 0, NULL); return true; }
+        }
+        if (until && SDL_GetTicks() >= next) {
+            if (until()) { note_text(NULL, NULL, 0, NULL); return true; }
+            next = SDL_GetTicks() + 500;
+        }
+        note_update((double)SDL_GetTicks() / 1000, VITA_W, VITA_H);
+        video_draw(&opt, true);
+        vita_awake();
+    }
+}
+
+static int fail(const char *what)
+{
+    vita_log("cannot start: %s", what);
+    message("The game cannot start", what, NULL);
+    video_quit();
+    sceKernelExitProcess(1);
+    return 1;
+}
+
+/* the version, the address and the licences, to scroll through */
+static void about(void)
+{
+    static char text[80000];
+    int line = 0, held = 0;
+    snprintf(text, sizeof text, "%s for PS Vita, version %s\nby Onur BUYUKCAGLAR with Anthropic Claude AI assistance\n%s\n\n%s", game_title, game_version, game_page, game_terms);
+    if (audio) SDL_PauseAudioStreamDevice(audio);
+    for (;;) {
+        SDL_Event e;
+        const int was = line;
+        bool leave = false;
+        while (SDL_PollEvent(&e)) if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) leave = true;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) line -= 20;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) line += 20;
+        }
+        if (pads[0]) {
+            const int y = SDL_GetGamepadAxis(pads[0], SDL_GAMEPAD_AXIS_LEFTY);
+            const int d = SDL_GetGamepadButton(pads[0], SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > 16000 ? 1 : SDL_GetGamepadButton(pads[0], SDL_GAMEPAD_BUTTON_DPAD_UP) || y < -16000 ? -1 : 0;
+            if (d && held++ % 4 == 0) line += d * 2;
+            if (!d) held = 0;
+        }
+        if (leave) break;
+        if (line != was || !note_text_open()) line = note_text("About", text, line, "Up, down, L, R  read on     Circle  close");
+        note_update((double)SDL_GetTicks() / 1000, VITA_W, VITA_H);
+        video_draw(&opt, true);
+        vita_awake();
+    }
+    note_text(NULL, NULL, 0, NULL);
+    if (audio) SDL_ResumeAudioStreamDevice(audio);
+    sound_frames = 0;                                       /* the silence is no gap */
+    help();
+    input_rest();
+}
+#else
 static void dialog_text(wchar_t *to, int size, const char *utf8)
 {
     if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, to, size)) to[size - 1] = 0;
@@ -286,9 +445,6 @@ static int fail(const char *what)
     }
     return 1;
 }
-
-static SDL_AudioStream *audio;
-static unsigned gaps, sound_frames;
 
 /* ---- the About box: from the window's menu (its icon, or Alt+Space) and from the panel */
 enum { MENU_ABOUT = 0x1080 };                               /* the low four bits are Windows' own */
@@ -341,6 +497,7 @@ static void about(void)
     input_rest();
     SDL_free(terms);
 }
+#endif
 
 /* Sound goes to the device through a reserve, so that a late picture leaves no gap. Its size is kept by playing a
  * little (at most 0.5%) faster or slower; after a gap it grows. */
@@ -375,6 +532,57 @@ static uint16_t script(const char *s, uint32_t frame)       /* FRAME:BUTTONS[:HO
     }
     return b;
 }
+
+#ifdef __vita__
+static void leave_frame(double due)
+{
+    int w = 0, h = 0, pitch, y, oh = 0;
+    const uint32_t *over = view_scene() ? mach_overlay(&oh) : NULL, *own = view_scene() ? NULL : mach_picture(&pitch, &w, &h);
+    static unsigned had;
+    const unsigned no = over ? mach_overlay_no() : 0;
+    par_lock(LOCK_VIEW);
+    if (own) for (y = 0; y < h && y < 480; y++) memcpy(left_.own[y], own + y * pitch, (size_t)SDL_min(w, 640) * 4);
+    if (own) { left_.w = SDL_min(w, 640); left_.h = SDL_min(h, 480); }
+    left_.over_h = over ? SDL_min(oh, 240) : 0;
+    left_.over_px = mach_overlay_stays ? over : left_.over[0];
+    if (over && !mach_overlay_stays && no != had) { had = no; memcpy(left_.over, over, (size_t)left_.over_h * 320 * 4); }
+    left_.frame = mach_frame_no();
+    left_.due = due;
+    par_unlock(LOCK_VIEW);
+}
+
+/* where the game's time goes: src/dos/rec.h */
+extern volatile unsigned rec_now __attribute__((weak));
+enum { NOW_SOUND = 65006, NOW_LEAVE, NOW_REST };
+#define MARK(what) do { if (&rec_now) rec_now = (what); } while (0)
+static int game_thread(SceSize n, void *arg)
+{
+    double due = (double)vita_us();
+    (void)n; (void)arg;
+    while (!atomic_load(&game_over)) {
+        const double now = (double)vita_us(), period = 1e6 / mach_hz();
+        uint64_t t;
+        if (atomic_load(&game_stop)) { atomic_store(&game_rests, true); sound_frames = 0; due = now; sceKernelDelayThread(4000); continue; }
+        atomic_store(&game_rests, false);
+        if (now < due) { sceKernelDelayThread((unsigned)(due - now) + 1); continue; }
+        if (now > due + 6 * period) due = now - 6 * period;     /* should a place of a game be too much for it, then slower */
+        t = vita_us();
+        if (poke_a && mach_frame_no() == poke_at) mach_poke(poke_a, poke_v);
+        if (!mach_frame(game_input ? script(game_input, mach_frame_no()) : (uint16_t)atomic_load(&game_pad[0]), (uint16_t)atomic_load(&game_pad[1]))) {
+            atomic_store(&game_over, true);
+            break;
+        }
+        MARK(NOW_SOUND);
+        sound();
+        MARK(NOW_LEAVE);
+        leave_frame(due);
+        MARK(NOW_REST);
+        vita_count(COUNT_GAME, vita_us() - t);
+        due += period;
+    }
+    return sceKernelExitDeleteThread(0);
+}
+#endif
 
 /* a key that is none of ours goes to the game, for games that read the whole keyboard */
 static void game_key(const SDL_KeyboardEvent *k)
@@ -416,6 +624,38 @@ static bool find(const char *path, int depth, char *at, size_t size)
     return q.ok;
 }
 
+#ifdef __vita__
+/* the player copies the file into the data folder, or into the program's own */
+static const char *saved_file(void)
+{
+    static char at[2048];
+    char dir[256];
+    snprintf(dir, sizeof dir, "%.*s", (int)strlen(base) - 1, base);
+    if (mach_accepts(dir)) { snprintf(at, sizeof at, "%s", dir); return at; }
+    return find(base, 1, at, sizeof at) || find("app0:", 1, at, sizeof at) ? at : NULL;
+}
+static bool file_there(void) { return saved_file() != NULL; }
+static bool ask_for_file(void)
+{
+    static char t[900];
+    snprintf(t, sizeof t, "%s needs your own copy of the game: %s\n\nCopy it to the memory card, into this folder:\n\n    %s\n\n(for example with VitaShell, by USB or FTP). "
+             "The file may have any name, but it must be the very version this program was made for. The game starts by itself as soon as the file is there.", game_title, mach.file, base);
+    return message("Where is your copy of the game?", t, file_there);
+}
+static int check(const char *rom) { return rom ? 0 : 1; }
+static int find_file(const char *path) { (void)path; return 1; }
+
+/* the right stick zooms, as the wheel of a mouse does, unless the player has given it other work */
+static void stick_zoom(void)
+{
+    static Uint64 next;
+    const int y = pads[0] ? SDL_GetGamepadAxis(pads[0], SDL_GAMEPAD_AXIS_RIGHTY) : 0;
+    if (input_uses_axis(SDL_GAMEPAD_AXIS_RIGHTY) || SDL_abs(y) < 18000) { next = 0; return; }
+    if (SDL_GetTicks() < next) return;
+    next = SDL_GetTicks() + (next ? 110 : 280);
+    change(ROW_ZOOM, y < 0 ? 1 : -1);
+}
+#else
 static int check(const char *rom)
 {
     char at[2048];
@@ -496,6 +736,8 @@ static bool ask_for_file(void)
     }
 }
 
+#endif
+
 /* the game's title picture, for its card: from the player's own copy, so it is made there */
 static int cover(const char *to)
 {
@@ -518,14 +760,24 @@ static int cover(const char *to)
     return pic && SDL_SaveBMP(pic, to) ? 0 : 1;
 }
 
+/* is this frame here, or passed? Once. */
+static bool reached(uint32_t *at)
+{
+    if (mach_frame_no() < *at) return false;
+    *at = ~0u;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
-    const char *rom = NULL, *input = NULL, *shot = NULL, *cover_to = NULL;
+    const char *rom = NULL, *input = NULL, *shot[16], *cover_to = NULL;
     bool checking = false;
-    uint32_t shot_at = 0, exit_at = 0;
+    uint32_t shot_at[16], shots = 0, exit_at = 0;
     uint32_t let_go_at = 0;                                 /* a test's key goes up again */
     SDL_Event let_go;
+#ifndef __vita__
     unsigned poke_at = 0, poke_a = 0, poke_v = 0;
+#endif
     int i, size_w = 0, size_h = 0;
     bool want_vpad = false, mute = false, run = true, pause = false;
     const char *key[16];
@@ -538,8 +790,21 @@ int main(int argc, char **argv)
     Uint64 t0;
     double owed = 0;
     float was_hz = 0;
+#ifdef __vita__
+    static char *args[64];
+    vita_start(vita_data);
+    argc = vita_args(args, 64, vita_data);
+    argv = args;
+    snprintf(base, sizeof base, "%s", vita_data);
+    SDL_SetMainReady();
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) { vita_log("SDL: %s", SDL_GetError()); sceKernelExitProcess(1); }
+    win = SDL_CreateWindow(game_title, VITA_W, VITA_H, 0);  /* for the touch screen; the picture is video.c's */
+    if (!video_init(NULL, mach.h)) { vita_log("no picture"); sceKernelExitProcess(1); }
+#else
     SDL_SetMainReady();
     snprintf(base, sizeof base, "%s", SDL_GetBasePath() ? SDL_GetBasePath() : "");
+#endif
     input_init(game_id);
     settings(false);
     for (i = 1; i < argc; i++) {
@@ -565,7 +830,10 @@ int main(int argc, char **argv)
             if (keys < 16 && strchr(v, ':')) { key_at[keys] = (uint32_t)atoi(v); key[keys++] = strchr(v, ':') + 1; }
             i++;
         } else if (!strcmp(a, "--vpad")) want_vpad = true;
-        else if (!strcmp(a, "--shot")) { shot_at = (uint32_t)atoi(v); shot = strchr(v, ':'); if (shot) shot++; i++; }
+        else if (!strcmp(a, "--shot")) {
+            if (shots < 16 && strchr(v, ':')) { shot_at[shots] = (uint32_t)atoi(v); shot[shots++] = strchr(v, ':') + 1; }
+            i++;
+        }
         else return fail("unknown option");
     }
     if (!rom) rom = saved_file();
@@ -579,6 +847,7 @@ int main(int argc, char **argv)
     if (cover_to) return wrong ? 1 : cover(cover_to);
     if (wrong) return fail(wrong);
     view_init();
+#ifndef __vita__
     if (!size_w) { size_h = mach.h * scale; size_w = view_opt.wide && scene_exists ? size_h * 16 / 9 : opt.tv_shape ? size_h * 4 / 3 : mach.w * scale; }
     if (want_vpad) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");     /* a test's window may be behind others */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) return fail(SDL_GetError());
@@ -588,6 +857,7 @@ int main(int argc, char **argv)
     about_menu();
     if (!video_init(SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL), mach.h))
         return fail("Direct3D 11 cannot be started.");
+#endif
     {
         SDL_AudioSpec sp = {SDL_AUDIO_S16, 2, (int)(mach.rate + 0.5)};
         audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &sp, NULL, NULL);
@@ -607,8 +877,15 @@ int main(int argc, char **argv)
         SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     }
     memset(&let_go, 0, sizeof let_go);
-    note_show("F1  Settings and keys", 4);
+    note_show(mach_console ? "Select  Settings and buttons" : "F1  Settings and keys", 4);
     t0 = SDL_GetPerformanceCounter();
+#ifdef __vita__
+    game_input = input;
+    {
+        const SceUID g = sceKernelCreateThread("game", game_thread, 0x10000100 - 30, 512 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_0, NULL);
+        if (g < 0 || sceKernelStartThread(g, 0, NULL) < 0) return fail("The game's thread cannot be started.");
+    }
+#endif
     while (run) {
         SDL_Event e;
         Uint64 t;
@@ -679,7 +956,15 @@ int main(int argc, char **argv)
             about();
             t0 = SDL_GetPerformanceCounter();               /* the game has waited */
         }
-        stop = pause || (helping && !shot);                 /* a test goes on, to take its picture */
+        stop = pause || (helping && !shots);                 /* a test goes on, to take its picture */
+#ifdef __vita__
+        (void)t; (void)owed; (void)t0;
+        atomic_store(&game_stop, stop);
+        atomic_store(&game_pad[0], helping ? 0 : input_read(0, pads[0]));
+        atomic_store(&game_pad[1], helping ? 0 : input_read(1, pads[1]));
+        if (atomic_load(&game_over)) run = false;
+        {
+#else
         if (stop) sound_frames = 0;                         /* the silence is no gap */
         if (helping && was_hz != screen_hz) help();
         was_hz = screen_hz;
@@ -695,14 +980,16 @@ int main(int argc, char **argv)
             if (poke_a && mach_frame_no() == poke_at) mach_poke(poke_a, poke_v);
             if (!mach_frame(p0, p1)) { run = false; break; }
             sound();
+#endif
             for (j = 0; j < SDL_GAMEPAD_BUTTON_COUNT; j++) if (hold[j] && !--hold[j]) SDL_SetJoystickVirtualButton(vpad, (int)j, false);
             if (pull && !--pull) SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
-            if (let_go_at && mach_frame_no() == let_go_at) SDL_PushEvent(&let_go);
-            for (j = 0; j < keys; j++) if (mach_frame_no() == key_at[j]) {
+            if (let_go_at && mach_frame_no() >= let_go_at) { SDL_PushEvent(&let_go); let_go_at = 0; }
+            for (j = 0; j < keys; j++) if (reached(&key_at[j])) {
                 char name[200], *one;
                 snprintf(name, sizeof name, "%s", key[j]);
                 for (one = strtok(name, ","); one; one = strtok(NULL, ",")) {
-                    SDL_Event k = {0};
+                    SDL_Event k;
+                    memset(&k, 0, sizeof k);                /* a union: = {0} may clear its first member only */
                     if (*one == '#') {                      /* a button of the virtual controller, for four frames */
                         int b = SDL_GetGamepadButtonFromString(one + 1);
                         if (vpad && !strcmp(one, "#trigger")) { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767); pull = 4; }
@@ -718,34 +1005,83 @@ int main(int argc, char **argv)
                         k.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
                         k.button.button = SDL_BUTTON_LEFT;
                     }
-                    SDL_PushEvent(&k);
+                    if (!SDL_PushEvent(&k)) fprintf(stderr, "event not taken: %s\n", SDL_GetError());
                     if (k.type == SDL_EVENT_KEY_DOWN) { let_go = k; let_go.type = SDL_EVENT_KEY_UP; let_go.key.down = false; let_go_at = mach_frame_no() + 6; }
                 }
             }
-            if (shot && mach_frame_no() == shot_at) {
+            for (j = 0; j < shots; j++) if (reached(&shot_at[j])) {
+#ifdef __vita__
+                w = VITA_W; h = VITA_H;
+#else
                 SDL_GetWindowSizeInPixels(win, &w, &h);
+#endif
                 video_resize(w, h);
+#ifdef __vita__
+                view_clock = left_.frame;
+#endif
                 show(0.5, w, h);
                 note_update((double)SDL_GetTicks() / 1000, w, h);
                 video_draw(&opt, false);
-                video_save(shot);
+                video_save(shot[j]);
             }
             if (exit_at && mach_frame_no() >= exit_at) run = false;
         }
         if (stop) owed = 0;
+#ifdef __vita__
+        w = VITA_W; h = VITA_H;
+        if (!helping) stick_zoom();
+        vita_awake();
+#else
         SDL_GetWindowSizeInPixels(win, &w, &h);
+#endif
         video_resize(w, h);
+#ifdef __vita__
+        {
+            double ahead;
+            par_lock(LOCK_VIEW);
+            view_clock = left_.frame;                       /* more than 1 while the next one is late: the motion goes on */
+            ahead = ((double)vita_us() - left_.due) * mach_hz() / 1e6;
+            par_unlock(LOCK_VIEW);
+            show(stop ? 1 : SDL_clamp(ahead, 0, 8), w, h);
+        }
+#else
         if (w > 0 && h > 0) show(stop ? 1 : owed, w, h);
+#endif
         {
             const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
             screen_hz = m ? m->refresh_rate : 0;
         }
+#ifdef __vita__
+        par_lock(LOCK_DRAW);
         note_update((double)SDL_GetTicks() / 1000, w, h);
+        par_unlock(LOCK_DRAW);
+#else
+        note_update((double)SDL_GetTicks() / 1000, w, h);
+#endif
+#ifdef __vita__
+        {
+            static uint64_t last;
+            const uint64_t t1 = vita_us();
+            video_draw(&opt, true);
+            vita_count(COUNT_VIDEO, vita_us() - t1);
+            vita_count(COUNT_PICTURES, last ? vita_us() - last : 0);
+            last = vita_us();
+        }
+#else
         video_draw(&opt, true);
+#endif
         if (SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) SDL_Delay(5);
     }
     if (exit_at) fprintf(stderr, "%u gaps in the sound, reserve %.0f ms\n", gaps, reserve * 1000);
+#ifdef __vita__
+    atomic_store(&game_over, true);
+    sceKernelDelayThread(60000);                            /* its last frame */
+    vita_log("%u gaps in the sound, reserve %.0f ms", gaps, reserve * 1000);
+#endif
     video_quit();
     SDL_Quit();
+#ifdef __vita__
+    sceKernelExitProcess(0);
+#endif
     return 0;
 }

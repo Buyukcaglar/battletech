@@ -10,6 +10,11 @@
 #define A_RIGHT "\xe2\x86\x92"
 #define A_DOWN "\xe2\x86\x93"
 #define DASH "\xe2\x80\x93"
+#ifdef __vita__
+#define PANEL_ABOUT "Settings, buttons and what this program is."
+#else
+#define PANEL_ABOUT "On the keyboard it is always F1."
+#endif
 enum { NONE = -1, AXIS = 100, STICK_ON = 14000, TRIGGER_ON = 12000 };   /* pad codes: a button, or AXIS + 2 * axis + (1: positive) */
 #define AX(a, up) (AXIS + 2 * SDL_GAMEPAD_AXIS_##a + (up))
 #define BT(b) SDL_GAMEPAD_BUTTON_##b
@@ -29,7 +34,12 @@ static const Bind dos[ACT_COUNT] = {             /* the keys are the DOS games' 
     ARROWS,
     {SDL_SCANCODE_Z, BT(WEST)}, {SDL_SCANCODE_X, BT(SOUTH)}, {SDL_SCANCODE_C, BT(EAST)},
     {SDL_SCANCODE_LCTRL, BT(LEFT_SHOULDER)}, {SDL_SCANCODE_TAB, BT(NORTH)}, {SDL_SCANCODE_F3, BT(RIGHT_SHOULDER)},
-    {SDL_SCANCODE_ESCAPE, BT(LEFT_STICK)}, {SDL_SCANCODE_SPACE, BT(START)}, {NONE, BT(BACK)}};
+#ifdef __vita__                                  /* no button in its sticks */
+    {SDL_SCANCODE_ESCAPE, AX(RIGHTX, 1)},
+#else
+    {SDL_SCANCODE_ESCAPE, BT(LEFT_STICK)},
+#endif
+    {SDL_SCANCODE_SPACE, BT(START)}, {NONE, BT(BACK)}};
 
 #define DIRECTIONS "Up", "Down", "Left", "Right"
 #define STRIKE6 "Hellfires (A)", "Hydras (B)", "Guns (C)"
@@ -94,7 +104,7 @@ bool input_load(const char *n, int v)
 }
 
 const char *input_label(int act) { return act == ACT_PANEL ? "This panel" : now->label[act]; }
-const char *input_about(int act) { return act == ACT_PANEL ? "On the keyboard it is always F1." : now->about[act] ? now->about[act] : ""; }
+const char *input_about(int act) { return act == ACT_PANEL ? PANEL_ABOUT : now->about[act] ? now->about[act] : ""; }
 
 static void no_break(const char *s, char *to, size_t size)
 {
@@ -108,7 +118,16 @@ static void no_break(const char *s, char *to, size_t size)
 
 static const char *button_name(int b, SDL_Gamepad *g)
 {
+#ifdef __vita__
+    const SDL_GamepadType t = SDL_GAMEPAD_TYPE_PS3;          /* its names for the four buttons; a PlayStation TV's have more */
+    (void)g;
+    if (b == BT(LEFT_SHOULDER)) return "L";
+    if (b == BT(RIGHT_SHOULDER)) return "R";
+    if (b == BT(BACK)) return "Select";
+    if (b == BT(START)) return "Start";
+#else
     SDL_GamepadType t = g ? SDL_GetGamepadType(g) : SDL_GAMEPAD_TYPE_XBOXONE;
+#endif
     bool ps = t == SDL_GAMEPAD_TYPE_PS3 || t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
     bool nin = t >= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO && t <= SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
     switch (b) {
@@ -286,6 +305,13 @@ bool input_panel(const SDL_Event *e)
         return edge;
     }
     return false;
+}
+
+bool input_uses_axis(int axis)
+{
+    int i;
+    for (i = 0; i < ACT_COUNT; i++) if (bind[i].pad >= AXIS && (bind[i].pad - AXIS) / 2 == axis) return true;
+    return input_stick == STICK_RIGHT && (axis == SDL_GAMEPAD_AXIS_RIGHTX || axis == SDL_GAMEPAD_AXIS_RIGHTY);
 }
 
 void input_rest(void) { resting[0] = resting[1] = true; }

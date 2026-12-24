@@ -33,6 +33,12 @@ bytes that name blocks of 32x32 pixels, and every object has records that name i
 the cartridge. The status display and the messages are the hardware's first sprites; they go to the layer of messages.
 - Enemies further than 100 pixels from the original screen do not exist in the game, so at a wide zoom they appear
   inside the picture.
+- **Slowdown.** A tick has two halves, each ended by a wait for the vertical blank: the picture (one frame) and the movement of
+  all (two), so 20 ticks a second. With many enemies the console's processor needed a frame more, and the whole game became
+  slower. `scene_working` tells when a half is in the last frame it may take; then the recompiled code gets four times the
+  processor time while the clocks of video, sound and pads stand still (`gen_held` in `machine.c`). So a tick is never
+  shorter than on the console. "Console slowdown" (F1) brings the old way back; that is bit for bit the program without all this.
+  Five missions with scripted fights: up to 5 of 60 frames lost each second before, none after.
 - The game's own zoom (half size, when two players part) is handled in the code but was not seen in a test.
 
 ## Checks

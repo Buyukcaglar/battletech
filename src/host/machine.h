@@ -18,6 +18,8 @@ typedef struct Machine {
 extern const Machine mach;
 
 extern int mach_canvas;                         /* Options.canvas, set before the start */
+extern bool mach_slow;                          /* Options.slow */
+bool mach_slows(void);                          /* the console was too slow for the game at times: Options.slow counts */
 const char *mach_start(const char *path, const char *base);     /* path: the user's (NULL: none), base: beside the program;
                                                                    returns what is wrong, NULL: it runs */
 bool mach_accepts(const char *path);             /* is this the file, or for a DOS game the folder, the program was made from? */
@@ -26,6 +28,8 @@ bool mach_frame(uint16_t pad0, uint16_t pad1);  /* until the next picture; PAD_*
 uint32_t mach_frame_no(void);
 int mach_audio(int16_t *out, int max);          /* stereo samples made since the last call */
 const uint32_t *mach_picture(int *pitch, int *w, int *h);       /* 0xffRRGGBB */
+extern const bool mach_overlay_stays;            /* its pixels are left alone until the call after the next */
+unsigned mach_overlay_no(void);                 /* after mach_overlay: another number if it is not the same picture as before */
 const uint32_t *mach_overlay(int *h);           /* what lies in front of the world, 320 wide, 0: clear; NULL: nothing */
 void mach_key(int scancode, bool down);         /* every other key of the keyboard (SDL_Scancode) */
 bool mach_menu(void);                           /* the game shows a menu of its own that is worked by F keys: they are its now */

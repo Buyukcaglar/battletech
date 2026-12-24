@@ -22,7 +22,7 @@ struct z80 {
   uint8_t i, r; // interrupt vector, memory refresh
 
   // flags: sign, zero, yf, half-carry, xf, parity/overflow, negative, carry
-  bool sf : 1, zf : 1, yf : 1, hf : 1, xf : 1, pf : 1, nf : 1, cf : 1;
+  bool sf, zf, yf, hf, xf, pf, nf, cf;    // changed for this project: not bit fields, which are slow
 
   uint8_t iff_delay;
   uint8_t interrupt_mode;

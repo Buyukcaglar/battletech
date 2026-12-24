@@ -27,6 +27,9 @@ extern bool gen_interp_only;             /* run everything in the interpreter (a
 extern uint32_t gen_frame_no;
 bool gen_init(const uint8_t *rom, size_t size);      /* false: not the cartridge this program was made from */
 void gen_frame(void);                                /* until the next picture is complete */
+#ifdef SOUND_THREAD
+extern bool gen_sound_wait;              /* gen_audio waits until the sound of all that ran is made */
+#endif
 int gen_audio(int16_t *out, int max);                /* takes up to max stereo samples made since the last call */
 int gen_misses(const uint32_t **addr);               /* addresses the interpreter had to run */
 uint32_t gen_state_hash(void);
@@ -34,6 +37,10 @@ extern void (*gen_on_vblank)(void);      /* called when the picture is complete,
 extern FILE *gen_trace;                  /* calls and video transfers are written here (with gen_interp_only) */
 
 /* ---- machine.c */
+/* Extra processor time (scene_working): the game computes on while the time of everything else stands still at gen_held. */
+extern int gen_extra;                    /* 68000 clocks more in each line; 0: as the console */
+extern int64_t gen_held;                 /* 0: not now */
+static inline int64_t gen_now(void) { return gen_held ? gen_held : M.cyc; }
 int64_t line_start(void);                /* M.cyc at the start of the current line */
 int cur_line(void);
 void irq_recheck(void);
@@ -64,6 +71,9 @@ uint32_t vdp_rgb(int color);
 uint32_t vdp_rgb_lum(int lum, int color); /* lum 0: in shadow, 1: normal, 2: highlighted */
 extern uint32_t vdp_over_sprites;        /* so many sprites, the first ones, belong to vdp_over, too */
 extern uint32_t vdp_over[VDP_H][VDP_W];  /* the window alone (the plane that does not scroll); 0: not there */
+
+extern bool vdp_only_over;               /* the picture itself is not wanted now, only vdp_over */
+void vdp_all(void);                      /* then it was: the whole picture as the memory is now */
 
 /* ---- sound.c */
 void snd_reset(void);

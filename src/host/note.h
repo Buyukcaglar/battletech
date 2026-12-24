@@ -21,6 +21,10 @@ typedef struct {
 /* The panel, with page 0 or 1 of two. row: the chosen one. hint: up to two lines about it. */
 void note_panel(const char *title, int page, const NoteRow *rows, int count, int row, const char *hint);
 void note_panel_close(void);
+/* A text on the whole picture, from its line `first` on; it is broken into lines. foot: how to use it. Gives the first line
+ * back, not further than the last page. head NULL: takes it away. Only for the consoles. */
+int note_text(const char *head, const char *text, int first, const char *foot);
+bool note_text_open(void);
 int note_row_at(float x, float y);               /* the row at this window pixel, else -1 */
 int note_page_at(float x, float y);              /* the page whose tab is there, else -1 */
 

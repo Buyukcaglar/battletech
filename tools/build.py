@@ -14,14 +14,18 @@ from games import ROOT                              # noqa: E402
 
 EXT = os.path.join(ROOT, 'tools', 'external')
 B = os.path.join(ROOT, 'build')
+GEN = os.path.join(B, 'gen')                         # the recompiled games: the same C for every system
 TP = os.path.join(ROOT, 'third_party')
-WARN = ['-Wall', '-Wextra', '-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable']
+EXTRA = os.environ.get('STRIKE_CFLAGS', '').split()    # for tests, as -DREC_PROF
+ARCH = []                                           # tools/build_vita.py: flags for another processor
+WARN = EXTRA + ['-Wall', '-Wextra', '-Wno-unused-label', '-Wno-unused-variable', '-Wno-unused-but-set-variable']
 
 
 progress = None                                     # tools/setup.py: a function(done, all) for each compiled file
 
 
 def tool(name):
+    name = 'clang' if name == 'host' else name       # a program for this computer
     hit = glob.glob(os.path.join(EXT, 'llvm-mingw-*', 'bin', name + '.exe'))
     if not hit:
         sys.exit('the compiler is missing: run python tools/fetch.py')
@@ -55,6 +59,7 @@ def compile_all(jobs):
 
     def one(j):
         src, obj, flags = j
+        flags = flags + ARCH
         if not deps_changed(obj, src, flags):
             return None
         os.makedirs(os.path.dirname(obj), exist_ok=True)
@@ -80,7 +85,7 @@ def musashi():
     if not os.path.exists(os.path.join(out, 'm68kops.c')):
         os.makedirs(out, exist_ok=True)
         exe = os.path.join(out, 'm68kmake.exe')
-        run([tool('clang'), '-w', '-O1', '-o', exe, os.path.join(TP, 'musashi', 'm68kmake.c')])
+        run([tool('host'), '-w', '-O1', '-o', exe, os.path.join(TP, 'musashi', 'm68kmake.c')])
         subprocess.run([exe, '.', os.path.relpath(os.path.join(TP, 'musashi', 'm68k_in.c'), out)], cwd=out, check=True, capture_output=True)
     return out
 
@@ -105,7 +110,7 @@ def newer(target, sources):
 
 
 def genesis_game(game, rom):
-    gen = os.path.join(B, 'gen', game)
+    gen = os.path.join(GEN, game)
     seeds = os.path.join(ROOT, 'tools', 'm68k', 'seeds', game + '.txt')
     if newer(os.path.join(gen, 'table.c'), glob.glob(os.path.join(ROOT, 'tools', 'm68k', '*.py')) + [seeds]):
         run([sys.executable, os.path.join(ROOT, 'tools', 'm68k', 'gen.py'), rom, gen, '--seeds', seeds])
@@ -163,8 +168,8 @@ def synth_jobs():
 def dos_game(game, path):
     import strike_dat
     name = games.GAMES[game][3]
-    gen = os.path.join(B, 'gen', game)
-    prog = os.path.join(B, 'gen', game + '.bin')
+    gen = os.path.join(GEN, game)
+    prog = os.path.join(GEN, game + '.bin')
     seeds = os.path.join(ROOT, 'tools', 'x86', 'seeds', game + '.txt')
     tools = glob.glob(os.path.join(ROOT, 'tools', 'x86', '*.py')) + [seeds]
     if newer(os.path.join(gen, 'table.c'), tools):
@@ -211,8 +216,8 @@ def comment(path, first, last):
     return '\n'.join(l.strip() for l in lines[a:b + 1])
 
 
-def licences(game):
-    """The text in the About box: this project's licence, and those of the parts that are compiled in."""
+def licences(game, vita=False):
+    """The text in the About box: this project's licence, and those of the parts that are compiled in. vita: for the console's package."""
     def read(*path):
         with open(os.path.join(*path), encoding='utf-8', errors='replace') as f:
             return f.read().replace('\f', '').strip()
@@ -232,13 +237,16 @@ def licences(game):
         parts += [('Musashi, the 68000 processor', 'Copyright 1998-2002 Karl Stenerud. Its terms are in third_party/musashi of this project\'s repository.'),
                   ('Z80 processor', read(TP, 'z80', 'LICENSE')),
                   ('Nuked OPN2, the sound chip, by nukeykt, GNU Lesser General Public License 2.1 or later', read(TP, 'nuked-opn2', 'LICENSE'))]
-    text = ('%s 64bit is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as '
+    if vita and games.GAMES[game][0] != 'dos':
+        parts.append(('ymfm, the sound chip on the PS Vita (https://github.com/aaronsgiles/ymfm), BSD 3-clause license', read(TP, 'ymfm', 'LICENSE')))
+    text = ('%s is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as '
             'published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes '
             'without any warranty. The license is below.\n\n'
             'The license covers this project\'s own code. %s, its program and its data belong to their owners; this project is not affiliated '
-            'with them. This program was built from your own copy of the game: do not pass it on.\n\n'
+            'with them. %s\n\n'
             'It also contains these parts, whose licenses follow at the end:\n\n%s\n\n\n%s' % (
-                title, title, '\n'.join('- ' + n for n, _ in parts), read(ROOT, 'LICENSE')))
+                title + (' for PS Vita' if vita else ' 64bit'), title, 'It needs your own copy of the game, whose pictures, sounds and texts are not in it%s.' % (', but for the title screen on its icon' if os.path.isdir(os.path.join(ROOT, 'assets', 'titles', game)) else '') if vita else
+                'This program was built from your own copy of the game: do not pass it on.', '\n'.join('- ' + n for n, _ in parts), read(ROOT, 'LICENSE')))
     for n, t in parts:
         text += '\n\n\n' + '-' * 60 + '\n' + n + '\n' + '-' * 60 + '\n\n' + t
     return text.replace('\n', '\r\n') + '\r\n'
@@ -253,7 +261,7 @@ def icon_object(game):
         f.write(('1 ICON "%s.ico"\n' % game if icon else '') + '1 24 "app.manifest"\n')
         if game in games.GAMES:                             # not the launcher
             f.write('3 RCDATA "licences-%s.txt"\nSTRINGTABLE\nBEGIN\n 1 "%s"\n 2 "%s"\nEND\n' % (
-                game, games.VERSION, games.page(game)))
+                game, games.version(game), games.page(game)))
     if game in games.GAMES:
         with open(os.path.join(os.path.dirname(rc), 'licences-%s.txt' % game), 'w', encoding='utf-8', newline='') as f:
             f.write(licences(game))

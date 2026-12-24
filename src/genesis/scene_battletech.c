@@ -14,10 +14,11 @@
 #include "scene.h"
 #include <stdlib.h>
 
-const bool scene_exists = true;
+const bool scene_exists = true, scene_slows = true;
 
 enum {
     LOOP = 0x00f9c6, LOOP_END = 0x00f9cc,        /* waits for the vertical blank */
+    LOOP2 = 0x00f960, LOOP2_END = 0x00f966,
     LEVEL = 0x00f93c, LEVEL_END = 0x00fb98,      /* the main loop */
     PAUSE = 0x00fa46, PAUSE_END = 0x00fa58,      /* where it calls the screens behind Start */
     CAM_X = 0xffca86, CAM_Y = 0xffca88, SHIFT = 0xffca5e,
@@ -50,6 +51,24 @@ bool scene_busy(void)
     }
     if (!in) vdp_over_sprites = 0;
     return in;
+}
+
+/* A tick has two halves, each ended by a wait for the vertical blank: after LOOP the picture, one frame, and after LOOP2
+ * the movement of all, two frames. With many enemies the console needed a frame more, and the whole game became slower.
+ * More processor time in the last frame that a half may take prevents that, and never makes a tick shorter than it was. */
+bool scene_working(void)
+{
+    static uint32_t seen;                        /* vertical blanks until the last wait */
+    static int may;                              /* the frames of the half behind it */
+    const uint32_t pc = M.pc & 0xffffffu, now = gen_frame_no + (cur_line() > 224);
+    const bool one = pc >= LOOP && pc <= LOOP_END, two = pc >= LOOP2 && pc <= LOOP2_END;
+    if ((one || two) && shown()) {
+        loop_sp = M.a[7];
+        seen = now;
+        may = one ? 1 : 2;
+        return false;
+    }
+    return may && now - seen >= (uint32_t)may && now - seen < 30 && scene_busy();
 }
 
 bool scene_now(SceneWhere *w)

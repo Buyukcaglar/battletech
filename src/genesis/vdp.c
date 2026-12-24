@@ -4,6 +4,9 @@
  * Left out: the interlaced modes and the FIFO's delays. A DMA from memory is done at once and the time the bus would
  * be taken is added to the processor's clock (the games' speed depends on it). */
 #include "genesis.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 uint32_t vdp_pic[VDP_H][VDP_W];
 int vdp_pic_w = 320, vdp_pic_h = 224;
@@ -92,7 +95,7 @@ static void dma(void)
         M.cyc += dma_time((int)len * ((code & 0xf) == 1 ? 2 : 1), false);
         for (i = 0; i < len; i++) put(RW(hi | ((src + i) & 0xffff) << 1));
     } else if ((vdp_reg[23] & 0xc0) == 0xc0) {
-        dma_until = M.cyc + dma_time((int)len, true);
+        dma_until = gen_now() + dma_time((int)len, true);
         for (i = 0; i < len; i++) {
             vdp_vram[(addr ^ 1) & 0xffff] = vdp_vram[((src + i) ^ 1) & 0xffff];
             addr = (addr + vdp_reg[15]) & 0xffff;
@@ -112,7 +115,7 @@ static void fill(uint32_t v)
     uint32_t len = vdp_reg[19] | vdp_reg[20] << 8, i;
     if (!len) len = 0x10000;
     fill_wait = false;
-    dma_until = M.cyc + dma_time((int)len, false);
+    dma_until = gen_now() + dma_time((int)len, false);
     put(v);
     if ((code & 0xf) == 1) {
         for (i = 0; i < len; i++) {
@@ -155,19 +158,19 @@ static void control(uint32_t v)
 
 static uint32_t status(void)
 {
-    int64_t in_line = M.cyc - line_start();
+    int64_t in_line = gen_now() - line_start();
     uint32_t v = 0x3400 | 0x200;                     /* FIFO empty */
     second = false;
     if (vdp_vint) v |= 0x80;
     if (in_vblank || !(vdp_reg[1] & 0x40)) v |= 8;
     if (in_line >= 366 || in_line < 0) v |= 4;
-    if (M.cyc < dma_until) v |= 2;
+    if (gen_now() < dma_until) v |= 2;
     return v;
 }
 
 static uint32_t hv(void)
 {
-    int64_t t = M.cyc - line_start();
+    int64_t t = gen_now() - line_start();
     int l = cur_line();
     uint32_t h, v;
     if (t < 0) { t += 488; l = l ? l - 1 : 261; }
@@ -193,7 +196,7 @@ uint32_t vdp_read(uint32_t a, int size)
 void vdp_write(uint32_t a, uint32_t v, int size)
 {
     if ((a & 0x1f) >= 0x10) {
-        if ((a & 0x1f) < 0x18 && (size == 2 || (a & 1))) psg_write(v & 0xff, M.cyc);
+        if ((a & 0x1f) < 0x18 && (size == 2 || (a & 1))) psg_write(v & 0xff, gen_now());
         return;
     }
     if (size == 1) v |= v << 8;
@@ -207,15 +210,21 @@ uint32_t vdp_over[VDP_H][VDP_W];
 uint32_t vdp_over_sprites;
 static uint8_t over_ls[VDP_W];               /* 1: the sprite's pixel is one of these */
 static uint8_t lb[2][VDP_W + 32], ls[VDP_W];
+static bool any_over;                        /* something of this line belongs to vdp_over */
 
 void vdp_tile(uint8_t *out, uint32_t cell, uint32_t row)
 {
     uint32_t p = ((cell & 0x7ff) << 5) + ((cell & 0x1000) ? 7 - row : row) * 4;
     uint32_t d = VRAM16(p) << 16 | VRAM16(p + 2);
-    uint8_t at = (uint8_t)((cell >> 8 & 0x80) | (cell >> 9 & 0x30));
-    int i;
-    if (cell & 0x800) for (i = 0; i < 8; i++, d >>= 4) out[i] = (uint8_t)(at | (d & 15));
-    else for (i = 7; i >= 0; i--, d >>= 4) out[i] = (uint8_t)(at | (d & 15));
+    const uint32_t at = ((cell >> 8 & 0x80) | (cell >> 9 & 0x30)) * 0x01010101u;
+    uint32_t l = d >> 16, r = d & 0xffff;                    /* four pixels each, the left one highest */
+    l = (l | l << 8) & 0x00ff00ffu; l = (l | l << 4) & 0x0f0f0f0fu;
+    r = (r | r << 8) & 0x00ff00ffu; r = (r | r << 4) & 0x0f0f0f0fu;
+    if (cell & 0x800) { const uint32_t t = l; l = r; r = t; }
+    else { l = __builtin_bswap32(l); r = __builtin_bswap32(r); }
+    l |= at; r |= at;
+    memcpy(out, &l, 4);
+    memcpy(out + 4, &r, 4);
 }
 
 static void plane(int which, int line, int width)
@@ -253,6 +262,7 @@ static void window(int line, int width)
     else if (vdp_reg[17] & 0x80) { x0 = hp; x1 = width; }
     else x1 = hp;
     if (x1 > width) x1 = width;
+    if (x0 < x1) any_over = true;
     for (x = x0; x < x1; x++) vdp_over[line][x] = 1;
     for (x = x0; x < x1; x += 8)
         vdp_tile(&lb[0][8 + x], VRAM16(base + (uint32_t)((line >> 3) * (h40 ? 64 : 32) + (x >> 3)) * 2), (uint32_t)line & 7);
@@ -284,12 +294,30 @@ static void sprites(int line, int width)
                 if (masked || px <= -8 || px >= width) continue;
                 vdp_tile(t, (at & 0xe800) | ((at + (uint32_t)(cx * h) + (row >> 3)) & 0x7ff), row & 7);
                 for (i = 0; i < 8; i++)
-                    if (px + i >= 0 && px + i < width && (t[i] & 15) && !(ls[px + i] & 15)) { ls[px + i] = t[i]; over_ls[px + i] = k < vdp_over_sprites; }
+                    if (px + i >= 0 && px + i < width && (t[i] & 15) && !(ls[px + i] & 15)) { ls[px + i] = t[i]; if (k < vdp_over_sprites) { over_ls[px + i] = 1; any_over = true; } }
             }
         }
         n = sz & 0x7f;
         if (!n || n >= (h40 ? 80u : 64u)) return;
     }
+}
+
+bool vdp_only_over;
+/* does the layer in front of the world have something on this line? */
+static bool over_here(int line, int width)
+{
+    const uint32_t sat = (uint32_t)(vdp_reg[5] & (width == 320 ? 0x7e : 0x7f)) << 9;
+    const int vp = (vdp_reg[18] & 31) * 8, hp = (vdp_reg[17] & 31) * 16;
+    uint32_t k, n = 0;
+    if ((vdp_reg[18] & 0x80) ? line >= vp : line < vp) return true;
+    if ((vdp_reg[17] & 0x80) ? hp < width : hp > 0) return true;
+    for (k = 0; k < vdp_over_sprites && k < 80; k++) {
+        const uint32_t e = sat + n * 8, sz = VRAM16(e + 2);
+        const int y = (int)(VRAM16(e) & 0x3ff) - 128;
+        if (line >= y && line < y + ((int)(sz >> 8 & 3) + 1) * 8) return true;
+        if (!(n = sz & 0x7f)) break;
+    }
+    return false;
 }
 
 static void draw(int line)
@@ -302,10 +330,32 @@ static void draw(int line)
     memset(vdp_over[line], 0, sizeof vdp_over[line]);
     vdp_pic_h = (vdp_reg[1] & 8) ? 240 : 224;
     if (!(vdp_reg[1] & 0x40)) { for (x = 0; x < width; x++) out[x] = rgb[1][bg]; return; }
+    if (vdp_only_over && !over_here(line, width)) return;
+    any_over = false;
     plane(1, line, width);
     plane(0, line, width);
     window(line, width);
     sprites(line, width);
+#ifdef __ARM_NEON
+    if (!sh && !any_over) {                                  /* the usual line: sixteen pixels at once */
+        uint8_t num[VDP_W];
+        const uint8x16_t low = vdupq_n_u8(15), col = vdupq_n_u8(63), pri = vdupq_n_u8(PRI), back = vdupq_n_u8(bg);
+        for (x = 0; x < width; x += 16) {
+            const uint8x16_t a = vld1q_u8(&lb[0][8 + x]), b = vld1q_u8(&lb[1][8 + x]), s = vld1q_u8(&ls[x]);
+            const uint8x16_t ia = vtstq_u8(a, low), ib = vtstq_u8(b, low), is = vtstq_u8(s, low);           /* not clear */
+            const uint8x16_t ha = vandq_u8(ia, vtstq_u8(a, pri)), hb = vandq_u8(ib, vtstq_u8(b, pri));      /* and in front */
+            const uint8x16_t ta = vandq_u8(ia, vorrq_u8(vtstq_u8(a, pri), vmvnq_u8(hb)));
+            const uint8x16_t ts = vandq_u8(is, vorrq_u8(vtstq_u8(s, pri), vmvnq_u8(vorrq_u8(ha, hb))));
+            uint8x16_t c = vbslq_u8(ib, b, back);
+            c = vbslq_u8(ta, a, c);
+            c = vbslq_u8(ts, s, c);
+            vst1q_u8(num + x, vandq_u8(c, col));
+        }
+        for (x = 0; x < width; x++) out[x] = rgb[1][num[x]];
+        if (vdp_reg[0] & 0x20) for (x = 0; x < 8; x++) out[x] = rgb[1][bg];
+        return;
+    }
+#endif
     for (x = 0; x < width; x++) {
         uint8_t a = lb[0][8 + x], b = lb[1][8 + x], s = ls[x], c = bg;
         int lum = sh && !((a | b) & PRI) ? 0 : 1;
@@ -358,6 +408,8 @@ void vdp_back(void)
     addr = kept.addr; code = kept.code; second = kept.second; fill_wait = kept.fill_wait;
     vdp_vint = kept.vint; vdp_hint = kept.hint; dma_until = kept.dma_until;
 }
+
+void vdp_all(void) { int y; const bool was = vdp_only_over; vdp_only_over = false; for (y = 0; y < vdp_pic_h; y++) draw(y); vdp_only_over = was; }
 
 void vdp_line(int line)
 {

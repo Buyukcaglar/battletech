@@ -19,7 +19,7 @@ NEED_MB = 2500
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--version', default=games.VERSION)
+    ap.add_argument('--version', default=games.version(next(iter(games.GAMES))))
     version = ap.parse_args().version
     titles = {g[1] for g in games.GAMES.values()}
     if len(titles) != 1:

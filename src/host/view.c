@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* view.c - see view.h. */
 #include <math.h>
-#include "scene.h"
 #include "view.h"
+#include "scene.h"
+#include "par.h"
 #include <stddef.h>
 
 enum { MARGIN = SCENE_JUMP + 4 };        /* room for the camera's movement in a tick */
@@ -35,7 +36,11 @@ Scene *view_take(const SceneWhere *where)
     w = (int)(SCENE_PIC_H * f * (view_opt.wide ? shape : (double)SCENE_PIC_W / SCENE_PIC_H) + 0.5);
     if (h > at.world_h) h = at.world_h;
     if (w > at.world_w) w = at.world_w;
+#ifdef __vita__
+    if (w > VIEW_MAX_W) w = VIEW_MAX_W;
+#else
     if (w > VIEW_MAX_W / 2) w = VIEW_MAX_W / 2;
+#endif
     /* the zoom leaves the player at the same place of the picture */
     cx = at.cam_x + SCENE_PIC_W / 2;
     cy = at.cam_y + SCENE_PIC_H / 2;
@@ -60,8 +65,10 @@ void view_show(Scene *scene)
     if (s == cur) return;
     if (s->scene.valid) scene_link(&s->scene, &cur->scene);
     s->frame = SCENE_FRAME;
+    par_lock(LOCK_VIEW);
     prev = cur;
     cur = s;
+    par_unlock(LOCK_VIEW);
 }
 
 void view_lost(void) { cur->scene.valid = false; }
@@ -72,30 +79,44 @@ void view_init(void) { scene_start(); }
 
 void view_shape(double s) { shape = limit(s, 1, 4); }
 
-bool view_draw(double ahead, int max_h, uint32_t *out, int pitch, int *w, int *h, int *scale)
+#ifdef VIEW_INDEXED
+uint32_t view_colors[256];
+#endif
+#ifdef __vita__
+unsigned view_clock;
+#define VIEW_CLOCK view_clock
+#else
+#define VIEW_CLOCK SCENE_FRAME
+#endif
+bool view_draw(double ahead, int max_h, ViewPixel *out, int pitch, int *w, int *h, int *scale)
 {
-    double x = cur->x, y = cur->y, t = 1;
+    Shot *c, *p;
+    double x, y, t = 1;
     int k = 1, ix, iy;
-    if (!cur->scene.valid) return false;
+    par_lock(LOCK_VIEW);
+    c = cur; p = prev;
+    par_unlock(LOCK_VIEW);
+    x = c->x; y = c->y;
+    if (!c->scene.valid) return false;
     if (view_opt.smooth) {
-        while (k < 4 && cur->h * (k + 1) <= max_h && cur->w * (k + 1) <= VIEW_MAX_W && cur->h * (k + 1) <= VIEW_MAX_H) k++;
-        if (prev->scene.valid && cur->frame > prev->frame && cur->frame - prev->frame <= SCENE_SLOW && prev->w == cur->w && prev->h == cur->h) {
-            /* the tick of cur->frame was complete when that frame's gen_frame was over, one before SCENE_FRAME */
-            t = limit((SCENE_FRAME - cur->frame - 1 + ahead) / (cur->frame - prev->frame), 0, 1);
-            if (fabs(prev->x - x) <= SCENE_JUMP && fabs(prev->y - y) <= SCENE_JUMP) {
-                x = prev->x + (x - prev->x) * t;
-                y = prev->y + (y - prev->y) * t;
+        while (k < 4 && c->h * (k + 1) <= max_h && c->w * (k + 1) <= VIEW_MAX_W && c->h * (k + 1) <= VIEW_MAX_H) k++;
+        if (p->scene.valid && c->frame > p->frame && c->frame - p->frame <= SCENE_SLOW && p->w == c->w && p->h == c->h) {
+            /* the tick of c->frame was complete when that frame's gen_frame was over, one before SCENE_FRAME */
+            t = limit(((double)(int)(VIEW_CLOCK - c->frame) - 1 + ahead) / (c->frame - p->frame), 0, 1);
+            if (fabs(p->x - x) <= SCENE_JUMP && fabs(p->y - y) <= SCENE_JUMP) {
+                x = p->x + (x - p->x) * t;
+                y = p->y + (y - p->y) * t;
             } else t = 1;
         }
     }
-    scene_colors(&cur->scene);
+    scene_colors(&c->scene);
     ix = (int)floor(x * k + 0.5);
     iy = (int)floor(y * k + 0.5);
-    if (ix + cur->w * k > (cur->scene.x + cur->scene.w) * k) ix = (cur->scene.x + cur->scene.w - cur->w) * k;
-    if (iy + cur->h * k > (cur->scene.y + cur->scene.h) * k) iy = (cur->scene.y + cur->scene.h - cur->h) * k;
-    scene_draw(&cur->scene, t, k, ix, iy, cur->w * k, cur->h * k, out, pitch);
-    *w = cur->w * k;
-    *h = cur->h * k;
+    if (ix + c->w * k > (c->scene.x + c->scene.w) * k) ix = (c->scene.x + c->scene.w - c->w) * k;
+    if (iy + c->h * k > (c->scene.y + c->scene.h) * k) iy = (c->scene.y + c->scene.h - c->h) * k;
+    scene_draw(&c->scene, t, k, ix, iy, c->w * k, c->h * k, out, pitch);
+    *w = c->w * k;
+    *h = c->h * k;
     *scale = k;
     return true;
 }

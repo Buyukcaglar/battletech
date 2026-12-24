@@ -29,6 +29,9 @@ static uint32_t miss[MISS_MAX];
 static int nmiss;
 static uint8_t missed[ROM_SPACE / 16 + 0x10000 / 16];
 
+int gen_extra;
+int64_t gen_held;
+
 int cur_line(void) { return line; }
 static int64_t to_cyc(int64_t mclk) { return (mclk + 6) / 7; }
 int64_t line_start(void) { return to_cyc(frame_mclk + (int64_t)line * MCLK_LINE); }
@@ -42,7 +45,7 @@ static uint32_t pad_read(int p)
 {
     uint32_t b, th, v;
     if (p == 2) return 0x7f;
-    if (M.cyc - pad_time[p] > 12000) pad_phase[p] = 0;       /* about 1.6 ms without a change of TH */
+    if (gen_now() - pad_time[p] > 12000) pad_phase[p] = 0;       /* about 1.6 ms without a change of TH */
     b = ~(uint32_t)gen_pad[p];
     th = (pad_ctrl[p] & 0x40) ? pad_data[p] & 0x40 : 0x40;
     if (th) v = pad_phase[p] == 3 ? (b & 0x30) | ((b >> 8) & 0x0f) : b & 0x3f;
@@ -56,9 +59,9 @@ static uint32_t pad_read(int p)
 static void pad_write(int p, uint32_t v)
 {
     if (p < 2) {
-        if (M.cyc - pad_time[p] > 12000) pad_phase[p] = 0;
+        if (gen_now() - pad_time[p] > 12000) pad_phase[p] = 0;
         if ((pad_data[p] & 0x40) && !(v & 0x40)) pad_phase[p] = (uint8_t)(pad_phase[p] + 1);
-        pad_time[p] = M.cyc;
+        pad_time[p] = gen_now();
     }
     pad_data[p] = (uint8_t)v;
 }
@@ -111,7 +114,7 @@ void io_write(uint32_t a, uint32_t v, int size)
     if ((a & ~1u) == 0xa11100u) busreq = v & 1;
     else if ((a & ~1u) == 0xa11200u) reset = !(v & 1);
     else return;
-    snd_sync(M.cyc);
+    snd_sync(gen_now());
     snd_bus(busreq, reset);
 }
 
@@ -212,7 +215,17 @@ void gen_frame(void)
     while (!frame_done) {
         uint32_t pc;
         unsigned r;
-        if (M.cyc >= M.ev) { events(); if (frame_done) break; }
+        if (M.cyc >= M.ev) {
+            bool more = false;
+            if (gen_held) { M.cyc = gen_held; gen_held = 0; }
+            else more = gen_extra && half == 0 && M.cyc >= next_event && scene_working();
+            events();
+            if (frame_done) break;
+            if (more && M.ipl < 6 && !stopped && M.cyc < M.ev) {
+                gen_held = M.cyc;
+                M.ev = M.cyc + gen_extra;
+            }
+        }
         if (stopped) { M.cyc = M.ev; continue; }
         pc = M.pc & 0xffffffu;
         r = pc < ROM_SPACE && !(pc & 1) ? region_at[pc >> 1] : 0;

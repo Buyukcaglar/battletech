@@ -30,5 +30,6 @@ int input_catch(const SDL_Event *e);
 uint16_t input_read(int player, SDL_Gamepad *g); /* PAD_*; player 0 has the keyboard too */
 bool input_panel(const SDL_Event *e);            /* a controller's button for the panel went down */
 bool input_reserved(int scancode);               /* the keys this program has for itself */
+bool input_uses_axis(int axis);                  /* an action or the direction stick has it */
 void input_rest(void);                           /* what is held now counts only after it was let go */
 #endif

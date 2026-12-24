@@ -8,8 +8,23 @@
 
 #define VIEW_ZOOM_IN (-6)                /* steps of 2^(1/6): twice as large */
 #define VIEW_ZOOM_OUT 8                  /* two and a half times as much */
-#define VIEW_MAX_W 4096                  /* of view_draw's picture */
+#ifdef __vita__
+#define VIEW_MAX_W 1152                  /* of view_draw's picture: enough for the farthest zoom on 960x544 */
+#define VIEW_MAX_H 640
+#else
+#define VIEW_MAX_W 4096
 #define VIEW_MAX_H 2048
+#endif
+
+/* A pixel of the world's picture: its colour, or (PS Vita, where memory is the narrow place) the number of its colour, which
+ * the GPU looks up in view_colors. */
+#ifdef __vita__
+#define VIEW_INDEXED
+typedef uint8_t ViewPixel;
+extern uint32_t view_colors[256];        /* 0xffRRGGBB, set by view_draw */
+#else
+typedef uint32_t ViewPixel;
+#endif
 
 typedef struct ViewOptions {
     bool wide;                           /* as wide as the window */
@@ -32,8 +47,11 @@ struct Scene *view_scene(void);
 unsigned view_frame(void);
 /* The window's shape in game pixels (width by height), known before the next tick. */
 void view_shape(double pixels_wide_by_high);
+#ifdef __vita__
+extern unsigned view_clock;              /* the frame `ahead` counts from: the game's own number runs on meanwhile */
+#endif
 /* Draws the world as it is `ahead` frames (0..1) after the last frame, at most max_h lines high, and gives its size
  * and how many of its pixels a game pixel has. False: the game's own picture  is the one to show. */
-bool view_draw(double ahead, int max_h, uint32_t *out, int pitch, int *w, int *h, int *k);
+bool view_draw(double ahead, int max_h, ViewPixel *out, int pitch, int *w, int *h, int *k);
 
 #endif

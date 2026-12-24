@@ -10,8 +10,12 @@ import iso                                          # noqa: E402
 GAMES = {
     'battletech': ('genesis', 'BattleTech', 'Genesis, USA', 0x200000, 'ee22ae12053928b652f9b9f513499181b01c8429'),
 }
-VERSION = '1.0'                                     # of this project, for the About box, the installers and the releases
+VERSIONS = {'battletech': '1.1'}                    # of the published games, for the About box, the installers and the releases; else 1.0
 IMAGES = ('.bin', '.iso', '.img')
+
+
+def version(game):
+    return VERSIONS.get(game, '1.0')
 
 
 def page(game):
