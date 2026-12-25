@@ -10,7 +10,9 @@
 enum { ACT_UP, ACT_DOWN, ACT_LEFT, ACT_RIGHT, ACT_A, ACT_B, ACT_C, ACT_X, ACT_Y, ACT_Z, ACT_MODE, ACT_START,
        ACT_PANEL,                                /* opens the settings; by key that is always F1 */
        ACT_COUNT };
-enum { STICK_OFF, STICK_LEFT, STICK_RIGHT, STICK_COUNT };   /* the stick that is a direction pad too */
+enum { STICK_OFF, STICK_LEFT, STICK_RIGHT,       /* the stick that is a direction pad too */
+       STICK_BOTH, STICK_COUNT };                /* only with input_both: the left one is, and the right one goes to PAD_TORSO */
+extern bool input_both;                          /* this game can use both; set before the settings are loaded */
 extern int input_stick;
 
 void input_init(const char *game);               /* the game's defaults */
@@ -27,7 +29,7 @@ void input_wait(int act, SDL_Gamepad *const *pads, int count);
 int input_waiting(void);                         /* the action, or -1 */
 int input_catch(const SDL_Event *e);
 
-uint16_t input_read(int player, SDL_Gamepad *g); /* PAD_*; player 0 has the keyboard too */
+uint16_t input_read(int player, SDL_Gamepad *g); /* PAD_*, and PAD_TORSO; player 0 has the keyboard too */
 bool input_panel(const SDL_Event *e);            /* a controller's button for the panel went down */
 bool input_reserved(int scancode);               /* the keys this program has for itself */
 bool input_uses_axis(int axis);                  /* an action or the direction stick has it */

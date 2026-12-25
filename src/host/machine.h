@@ -20,6 +20,9 @@ extern const Machine mach;
 extern int mach_canvas;                         /* Options.canvas, set before the start */
 extern bool mach_slow;                          /* Options.slow */
 bool mach_slows(void);                          /* the console was too slow for the game at times: Options.slow counts */
+extern int mach_mech;                           /* Options.mech */
+extern bool mach_twin;                          /* pad 0 has PAD_TORSO bits */
+int mach_mechs(void);                           /* how many other mechs there are; 0: not this game, and no torso either */
 const char *mach_start(const char *path, const char *base);     /* path: the user's (NULL: none), base: beside the program;
                                                                    returns what is wrong, NULL: it runs */
 bool mach_accepts(const char *path);             /* is this the file, or for a DOS game the folder, the program was made from? */

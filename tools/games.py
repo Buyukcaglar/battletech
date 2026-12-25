@@ -10,7 +10,7 @@ import iso                                          # noqa: E402
 GAMES = {
     'battletech': ('genesis', 'BattleTech', 'Genesis, USA', 0x200000, 'ee22ae12053928b652f9b9f513499181b01c8429'),
 }
-VERSIONS = {'battletech': '1.1'}                    # of the published games, for the About box, the installers and the releases; else 1.0
+VERSIONS = {'battletech': '1.2'}                    # of the published games, for the About box, the installers and the releases; else 1.0
 IMAGES = ('.bin', '.iso', '.img')
 
 

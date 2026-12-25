@@ -13,6 +13,7 @@
 #include "genesis.h"
 #include "scene.h"
 #include <stdlib.h>
+#include <string.h>
 
 const bool scene_exists = true, scene_slows = true;
 
@@ -313,4 +314,140 @@ bool scene_view(SceneView *v)
     if (!above(cx, cy, s)) return false;
     for (i = 0; i < drafts; i++) finish(v, &draft[i]);
     return true;
+}
+
+/* ---- two sticks
+ * "Dual start" lets two players share the mech: while the word MODE of the mech is negative, pad 2 walks, and pad 1 turns
+ * the torso to where it points and fires. A mission copies it from what was chosen at the title. */
+enum { MODE = 0x150, CHOSEN_MODE = 0xffcaca };
+
+bool scene_twin(bool on)
+{
+    static bool was;
+    const bool now = on && !RW(TWO_PLAYERS) && scene_busy();
+    if (now) WW(PLAYER + MODE, 0xffff);
+    else if (was && !on && !RW(TWO_PLAYERS)) WW(PLAYER + MODE, RW(CHOSEN_MODE));
+    was = on && (was || now);
+    return now;
+}
+
+/* ---- the enemies' mechs for the player
+ * A mech is made from a list of pairs, .l field, .l value, ended by 0; a negative field: go through another list first.
+ * The player's is OWN in one mission as in the other, an enemy's is named in the mission's table. The fields are the same,
+ * but the player's pictures are more: a body for each of 4 steps, 16 frames of legs in each direction. So the tables are
+ * written anew, behind the cartridge's end, and OWN leads there. The pictures are copied, too, as an enemy has the
+ * colours of its mission: here each becomes the nearest grey of the player's palette, by its brightness.
+ * Weapons, ammunition and armour stay the player's; size, reach and speed are the mech's own. */
+enum { OWN = 0x08d014, MISSIONS = 0x006f6a, SPACE = 0x200000, SPACE_END = 0x3f0000 };
+const int scene_mechs = 5;
+
+static uint32_t fill;                    /* the next free byte behind the cartridge */
+static void put(uint32_t v, int size) { while (size--) g_rom[fill++] = (uint8_t)(v >> size * 8); }
+
+static uint32_t field(uint32_t list, uint32_t f)
+{
+    uint32_t v = 0, more;
+    for (; RL(list); list += 8) {
+        if (RL(list) == f) v = RL(list + 4);
+        else if ((int32_t)RL(list) < 0 && (more = field(RL(list + 4), f)) != 0) v = more;
+    }
+    return v;
+}
+
+/* a picture of a mech in the player's colours; negative: mirrored */
+static uint32_t recoloured(uint32_t pic, const uint8_t *to)
+{
+    static struct { uint32_t from, at; } done[600];
+    static int count;
+    const bool flip = (int32_t)pic < 0;
+    uint32_t from = flip ? 0u - pic : pic, n, size, at, i;
+    if (fill == SPACE) count = 0;
+    for (i = 0; i < (uint32_t)count; i++) if (done[i].from == from) return flip ? 0u - done[i].at : done[i].at;
+    if (from >= rt_rom_size) return pic;
+    n = RL(from);
+    size = 16 + n * 4 + RL(from + 4) * 32;
+    if (!n || n > 80 || size > 0x4000 || from + size > rt_rom_size || fill + size > SPACE_END || count == 600) return pic;
+    at = fill;
+    for (i = 0; i < size; i++) {
+        const uint8_t b = g_rom[from + i];
+        put(i < 16 + n * 4 ? b : (uint32_t)(to[b >> 4] << 4 | to[b & 15]), 1);
+    }
+    done[count].from = from;
+    done[count++].at = at;
+    return flip ? 0u - at : at;
+}
+
+static void make_mech(int m)
+{
+    static const uint16_t colours[5][5] = {              /* 5-9 and again 10-14 of an enemy; 1-4 are the same in all missions */
+        {0x48c, 0x46a, 0x448, 0x004, 0x000}, {0xaaa, 0x666, 0x444, 0x222, 0x000}, {0xa8a, 0xa66, 0x646, 0x622, 0x202},
+        {0xea8, 0xc84, 0x664, 0x624, 0x202}, {0x486, 0x666, 0x262, 0x042, 0x020}};
+    static const uint16_t first[5] = {0, 0xaaa, 0x888, 0x444, 0x000}, grey[8] = {0xeee, 0xccc, 0xaaa, 0x888, 0x666, 0x444, 0x222, 0x000};
+    enum { BODY, RIGHT, LEFT, LEGS };
+    static const uint16_t as_is[] = {0x142, 0x184, 0x186, 0x188, 0x18e, 0x252, 0x25e};
+    const uint32_t from = RL(RL(MISSIONS + (uint32_t)m * 4) + 0x2a);
+    static uint32_t pics[4][128];
+    static const int many[4] = {64, 16, 16, 128};
+    uint32_t table[4], bob, dx, dy, guns, list, body, i, k;
+    uint8_t to[16];
+    fill = SPACE;
+    to[0] = 0;
+    to[15] = 9;                                          /* a light: the red of the player's */
+    for (i = 1; i < 15; i++) {
+        const uint16_t c = i < 5 ? first[i] : colours[m][(i - 5) % 5];
+        const int light = ((c & 15) * 5 + (c >> 4 & 15) * 9 + (c >> 8 & 15) * 2) / 12;           /* a third lighter */
+        int best = 0;
+        for (k = 1; k < 8; k++) if (abs((grey[k] & 15) - light) < abs((grey[best] & 15) - light)) best = (int)k;
+        to[i] = (uint8_t)(best + 1);
+    }
+    body = field(from, 0x23e);
+    for (i = 0; i < 64; i++) pics[BODY][i] = recoloured(RL(body + (i & 15) * 4), to);
+    for (i = 0; i < 16; i++) {                           /* of four, the first: not firing */
+        pics[RIGHT][i] = recoloured(RL(field(from, 0x242) + i * 16), to);
+        pics[LEFT][i] = recoloured(RL(field(from, 0x246) + i * 16), to);
+    }
+    for (i = 0; i < 128; i++) pics[LEGS][i] = recoloured(RL(field(from, 0x24a) + ((i >> 4) * 9 + (i & 15) / 2) * 4), to);
+    fill = (fill + 1) & ~1u;
+    for (k = 0; k < 4; k++)
+        for (table[k] = fill, i = 0; i < (uint32_t)many[k]; i++) put(pics[k][i], 4);
+    for (bob = fill, i = 0; i < 64; i++) put(RW(field(from, 0x256) + ((i >> 3) * 4 + (i & 7) / 2) * 2), 2);
+    /* a step of the player's legs is half of an enemy's, and the way is in sixteenths of a pixel */
+    for (dx = fill, i = 0; i < 8; i++) { k = (uint32_t)(int8_t)RB(field(from, 0x236) + i) * 8; put((uint32_t)((int)k > 127 ? 127 : (int)k < -127 ? -127 : (int)k), 1); }
+    for (dy = fill, i = 0; i < 8; i++) put((uint32_t)((int8_t)RB(field(from, 0x23a) + i) * 8), 1);
+    /* where shots leave it, 128 bytes for each kind of weapon mount: the player has two more, which are on the body as 2 is */
+    for (guns = fill, i = 0; i < 5 * 128; i++) put(RB(field(from, 0x25a) + (i < 3 * 128 ? i : 2 * 128 + (i & 127))), 1);
+    list = fill;
+    for (i = OWN; RL(i); i += 8) {
+        uint32_t f = RL(i), v = RL(i + 4);
+        for (k = 0; k < sizeof as_is / sizeof as_is[0]; k++) if (f == as_is[k]) v = field(from, f);
+        switch (f) {
+        case 0x23e: v = table[BODY]; break;
+        case 0x242: v = table[RIGHT]; break;
+        case 0x246: v = table[LEFT]; break;
+        case 0x24a: v = table[LEGS]; break;
+        case 0x256: v = bob; break;
+        case 0x236: v = dx; break;
+        case 0x23a: v = dy; break;
+        case 0x25a: v = guns; break;
+        }
+        put(f, 4);
+        put(v, 4);
+    }
+    put(0, 4);
+    fill = OWN;
+    put(0xffffffffu, 4);
+    put(list, 4);
+    put(0, 4);
+}
+
+void scene_mech(int n)
+{
+    static uint8_t own[12];
+    static int is;
+    if (RW(TWO_PLAYERS) || n < 0 || n > scene_mechs) n = 0;
+    if (n == is) return;
+    if (!is) memcpy(own, g_rom + OWN, sizeof own);
+    memcpy(g_rom + OWN, own, sizeof own);
+    is = n;
+    if (n) make_mech(n - 1);
 }

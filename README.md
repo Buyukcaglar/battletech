@@ -3,7 +3,7 @@
 A project to play *BattleTech* as a native 64-bit Windows program, and as a native program of the PS Vita, by recompiling the
 original game.
 
-**Version 1.1.** Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been
+**Version 1.2.** Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been
 reported yet, so reports are welcome.
 
 | Made from | Checked by | SHA-1 |
@@ -40,7 +40,7 @@ For a console that runs homebrew (HENkaku or later), with VitaShell. The picture
 
 | Package | Folder | File |
 |---|---|---|
-| `BattleTech-v1.1-PSVita-nodata.vpk` | `ux0:data/BattleTech` | the cartridge image (`.bin`, `.md` or `.gen`) |
+| `BattleTech-v1.2-PSVita-nodata.vpk` | `ux0:data/BattleTech` | the cartridge image (`.bin`, `.md` or `.gen`) |
 
 The panel with the settings and the buttons, which can all be changed, is on Select. More: [`docs/30-vita.md`](docs/30-vita.md).
 The packages were tested on a console with scripted runs; nobody has reported a complete playthrough by hand yet.
@@ -69,6 +69,8 @@ where its file is.
 | F8 | CRT filter: off, scanlines, full tube |
 | F9, F10 | television or square pixel shape; integer scaling |
 | Console slowdown | in the F1 panel: on, the game becomes slower with many enemies, as on a real Genesis; off (from the start), it keeps its speed |
+| Two sticks | in the F1 panel, page Controls, "Directions also by": both sticks; the left one walks, the right one turns the torso to where it points, and RT, LT, RB (PS Vita: R, L) fire, too. For one player, with a controller |
+| Your mech | in the F1 panel: the game's own, or one of the five enemy mechs, each with its own size and speed, and with your weapons and armour. For one player, from the next mission |
 | About | version and licences: in the menu of the window's icon (Alt+Space), or the last row of the F1 panel |
 
 ## Documents

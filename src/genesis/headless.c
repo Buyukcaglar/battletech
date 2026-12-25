@@ -167,7 +167,9 @@ int main(int argc, char **argv)
     char *te, *tfile = NULL, *dfile = NULL;
     struct { uint32_t at, a, v; } poke[16];
     struct { uint32_t at, a, v; } hold[4];
-    int a, npoke = 0, nhold = 0;
+    struct { uint32_t from, to; uint16_t b; } to[64];
+    int a, npoke = 0, nhold = 0, mech = 0, nto = 0;
+    bool twin = false;
     if (argc < 2) { fprintf(stderr, "usage: %s ROM [options]\n", argv[0]); return 2; }
     for (a = 2; a < argc; a++) {
         if (!strcmp(argv[a], "--interp")) gen_interp_only = true;
@@ -192,6 +194,18 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--hold")) { if (nhold == 4 || sscanf(argv[++a], "%u:%x:%x", &hold[nhold].at, &hold[nhold].a, &hold[nhold].v) != 3) return 2; nhold++; }
         else if (!strcmp(argv[a], "--tour")) { if (sscanf(argv[++a], "%u:%d:%d:%x:%u:%d", &t.from, &tour.speed, &tour.row, &t.at, &t.off, &tour.first) < 5 || tour.speed < 1 || tour.row < 1) return 2; }
         else if (!strcmp(argv[a], "--extra")) gen_extra = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--mech")) mech = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--torso")) {               /* two sticks: FROM:KEY:LENGTH,... for the torso */
+            const char *s = argv[++a];
+            for (twin = true; s && *s && nto < 64; s = strchr(s, ','), s += s != NULL) {
+                char *e;
+                to[nto].from = (uint32_t)strtoul(s, &e, 10);
+                to[nto].b = buttons(e + 1);
+                e = strpbrk(e + 1, ":,");
+                to[nto].to = to[nto].from + (e && *e == ':' ? (uint32_t)atoi(e + 1) : 6);
+                nto++;
+            }
+        }
         else if (!strcmp(argv[a], "--zoom")) view_opt.zoom = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--trace")) { tfrom = (uint32_t)strtoul(argv[++a], &te, 10); tto = (uint32_t)strtoul(te + 1, &te, 10); tfile = te + 1; }
         else if (!strcmp(argv[a], "--dump")) { dat = (uint32_t)strtoul(argv[++a], &te, 10); dfile = te + 1; }
@@ -235,6 +249,13 @@ int main(int argc, char **argv)
         if (tour.w && i > t.from + 1500) gen_pad[0] &= (uint16_t)~(1u << 7);      /* Start would open the game's map screen */
         if (tfile && i == tfrom) { gen_trace = fopen(tfile, "w"); gen_interp_only = true; }
         if (tfile && i == tto) { fclose(gen_trace); gen_trace = NULL; gen_interp_only = false; }
+        scene_mech(mech);
+        gen_pad[1] = 0;
+        if (scene_twin(twin)) {
+            gen_pad[1] = gen_pad[0] & 15;
+            gen_pad[0] &= (uint16_t)~15u;
+            for (k = 0; k < nto; k++) if (i >= to[k].from && i < to[k].to) gen_pad[0] |= to[k].b;
+        }
         gen_frame();
         if (getenv("TICKS") && gen_frame_no % 60 == 0) { static unsigned o; fprintf(stderr, "%u:%u ", gen_frame_no, scene_late - o); o = scene_late; }
         if (steps_dir) steps(gen_frame_no == steps_at ? steps_dir : NULL);

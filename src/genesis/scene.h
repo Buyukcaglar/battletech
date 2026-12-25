@@ -76,6 +76,11 @@ extern unsigned scene_ticks, scene_late; /* ticks ready in time; frames in which
 bool scene_busy(void);                   /* when scene_now is false: the game is still at a tick (not at a screen) */
 bool scene_view(SceneView *v);           /* between gen_borrow and gen_return: fills v (x, y set, multiples of 8) */
 
+/* what a game allows beyond its own menus. Both are called before every frame. */
+extern const int scene_mechs;            /* how many mechs the player can choose from; 0: this game has none */
+void scene_mech(int n);                  /* 0: the player's own. Counts from the next mission */
+bool scene_twin(bool on);                /* legs and torso by two pads; true: now, the second pad is for the legs */
+
 void scene_frame(void);                  /* after every frame, before anything is shown: the game's defaults we change */
 
 /* ---- scene.c */

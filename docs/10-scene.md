@@ -38,7 +38,14 @@ the cartridge. The status display and the messages are the hardware's first spri
   slower. `scene_working` tells when a half is in the last frame it may take; then the recompiled code gets four times the
   processor time while the clocks of video, sound and pads stand still (`gen_held` in `machine.c`). So a tick is never
   shorter than on the console. "Console slowdown" (F1) brings the old way back; that is bit for bit the program without all this.
-  Five missions with scripted fights: up to 5 of 60 frames lost each second before, none after.
+  Scripted fights on all five maps: up to 5 (first map) and 8 (the other four) of 60 frames lost each second before, none after. The
+  mission is a word at 0xffcb36 that has to be held from the start (`--hold 1:ffcb36:N`): written at frame 1300 it comes after
+  the map was loaded, and a test once took one map for five.
+- BattleTech, two sticks (`scene_twin`): the game's "dual start" gives the legs to pad 2 and the torso and the weapons to pad 1. The word
+  +0x150 of the mech switches it, so one controller can fill both pads, in a mission only; menus see one pad as before.
+- BattleTech, the enemies' mechs for the player (`scene_mech`): a mech is made from a list of fields in the cartridge, the same for the
+  player and the enemies. The list and the tables of pictures are written anew behind the cartridge's end (2 MB of 4), because
+  the player's mech has more frames and other colours; the player's list is led there. With the own mech nothing is changed.
 - The game's own zoom (half size, when two players part) is handled in the code but was not seen in a test.
 
 ## Checks

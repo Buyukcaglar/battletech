@@ -11,10 +11,11 @@ typedef struct Options {
     bool full;                               /* starts as full screen */
     int canvas;                              /* DOS: what plays as the Roland Sound Canvas, CANVAS_* of synth.h */
     bool slow;                               /* BattleTech: slower with many enemies, as on the console */
+    int mech;                                /* BattleTech: whose mech the player has; 0: the own */
     int scale;                               /* the window's first size: times the game's lines */
 } Options;
 enum { SCALE_MIN = 1, SCALE_MAX = 8 };
-#define OPTIONS_DEFAULT {{CRT_OFF, true, false}, {true, true, 0}, false, 0, false, 3}
+#define OPTIONS_DEFAULT {{CRT_OFF, true, false}, {true, true, 0}, false, 0, false, 0, 3}
 
 /* the keys and buttons of input.c, too, after its input_init. What the file does not have stays as it is. */
 void options_load(const char *path, Options *o);

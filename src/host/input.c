@@ -65,6 +65,7 @@ static const struct Game {
 static const struct Game *now = &game[SDL_arraysize(game) - 1];
 static Bind bind[ACT_COUNT];
 int input_stick = STICK_LEFT;
+bool input_both;
 static int waiting = NONE, rest_axis[2][SDL_GAMEPAD_AXIS_COUNT];
 static SDL_JoystickID rest_id[2];
 static bool resting[2];
@@ -92,7 +93,7 @@ void input_save(FILE *f)
 bool input_load(const char *n, int v)
 {
     int i;
-    if (!strcmp(n, "stick")) { input_stick = SDL_clamp(v, 0, STICK_COUNT - 1); return true; }
+    if (!strcmp(n, "stick")) { input_stick = SDL_clamp(v, 0, STICK_COUNT - 1); if (input_stick == STICK_BOTH && !input_both) input_stick = STICK_LEFT; return true; }
     if (strncmp(n, "key_", 4) && strncmp(n, "pad_", 4)) return false;
     for (i = 0; i < ACT_COUNT; i++)
         if (!strcmp(n + 4, name[i])) {
@@ -240,8 +241,8 @@ int input_catch(const SDL_Event *e)
     if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
         int a = e->gaxis.axis, v = e->gaxis.value;
         if (a < 0 || a >= SDL_GAMEPAD_AXIS_COUNT || SDL_abs(v) < 20000) return 0;
-        if ((input_stick == STICK_LEFT && a <= SDL_GAMEPAD_AXIS_LEFTY) ||
-            (input_stick == STICK_RIGHT && (a == SDL_GAMEPAD_AXIS_RIGHTX || a == SDL_GAMEPAD_AXIS_RIGHTY))) return 0;
+        if (((input_stick == STICK_LEFT || input_stick == STICK_BOTH) && a <= SDL_GAMEPAD_AXIS_LEFTY) ||
+            ((input_stick == STICK_RIGHT || input_stick == STICK_BOTH) && (a == SDL_GAMEPAD_AXIS_RIGHTX || a == SDL_GAMEPAD_AXIS_RIGHTY))) return 0;
         for (i = 0; i < 2; i++) if (rest_id[i] == e->gaxis.which && SDL_abs(rest_axis[i][a]) > 10000) return 0;   /* was held before */
         return take_pad(AXIS + 2 * a + (v > 0));
     }
@@ -257,6 +258,32 @@ static bool down(SDL_Gamepad *g, int code)
     v = SDL_GetGamepadAxis(g, (SDL_GamepadAxis)a);
     if (a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return v > TRIGGER_ON;
     return code & 1 ? v > STICK_ON : v < -STICK_ON;
+}
+
+static uint16_t stick_way(SDL_Gamepad *g, bool left)
+{
+    int x = SDL_GetGamepadAxis(g, left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX);
+    int y = SDL_GetGamepadAxis(g, left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY);
+    return (uint16_t)((x < -STICK_ON ? PAD_LEFT : x > STICK_ON ? PAD_RIGHT : 0) | (y < -STICK_ON ? PAD_UP : y > STICK_ON ? PAD_DOWN : 0));
+}
+
+/* With both thumbs on the sticks the fire buttons are out of reach, so what the fingers hold fires, too, unless it has other work */
+static uint16_t fingers(SDL_Gamepad *g)
+{
+#ifdef __vita__
+    static const struct { int pad, act; } more[] = {{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, ACT_A}, {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, ACT_B}};
+#else
+    static const struct { int pad, act; } more[] = {{AXIS + 2 * SDL_GAMEPAD_AXIS_RIGHT_TRIGGER + 1, ACT_A},
+        {AXIS + 2 * SDL_GAMEPAD_AXIS_LEFT_TRIGGER + 1, ACT_B}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, ACT_C}};
+#endif
+    uint16_t b = 0;
+    size_t i;
+    int a;
+    for (i = 0; i < SDL_arraysize(more); i++) {
+        for (a = 0; a < ACT_COUNT; a++) if (input_label(a) && bind[a].pad == more[i].pad) break;
+        if (a == ACT_COUNT && down(g, more[i].pad)) b |= bit[more[i].act];
+    }
+    return b;
 }
 
 uint16_t input_read(int player, SDL_Gamepad *g)
@@ -277,15 +304,8 @@ uint16_t input_read(int player, SDL_Gamepad *g)
     }
     if (g) {
         for (i = 0; i < ACT_COUNT; i++) if (down(g, bind[i].pad)) b |= bit[i];
-        if (input_stick != STICK_OFF) {
-            bool l = input_stick == STICK_LEFT;
-            int x = SDL_GetGamepadAxis(g, l ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX);
-            int y = SDL_GetGamepadAxis(g, l ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY);
-            if (x < -STICK_ON) b |= PAD_LEFT;
-            if (x > STICK_ON) b |= PAD_RIGHT;
-            if (y < -STICK_ON) b |= PAD_UP;
-            if (y > STICK_ON) b |= PAD_DOWN;
-        }
+        if (input_stick != STICK_OFF) b |= stick_way(g, input_stick != STICK_RIGHT);
+        if (input_stick == STICK_BOTH) b |= (uint16_t)(stick_way(g, false) << PAD_TORSO | fingers(g));
     }
     if ((b & (PAD_UP | PAD_DOWN)) == (PAD_UP | PAD_DOWN)) b &= (uint16_t)~(PAD_UP | PAD_DOWN);      /* no real pad can do this */
     if ((b & (PAD_LEFT | PAD_RIGHT)) == (PAD_LEFT | PAD_RIGHT)) b &= (uint16_t)~(PAD_LEFT | PAD_RIGHT);
@@ -311,7 +331,7 @@ bool input_uses_axis(int axis)
 {
     int i;
     for (i = 0; i < ACT_COUNT; i++) if (bind[i].pad >= AXIS && (bind[i].pad - AXIS) / 2 == axis) return true;
-    return input_stick == STICK_RIGHT && (axis == SDL_GAMEPAD_AXIS_RIGHTX || axis == SDL_GAMEPAD_AXIS_RIGHTY);
+    return (input_stick == STICK_RIGHT || input_stick == STICK_BOTH) && (axis == SDL_GAMEPAD_AXIS_RIGHTX || axis == SDL_GAMEPAD_AXIS_RIGHTY);
 }
 
 void input_rest(void) { resting[0] = resting[1] = true; }

@@ -45,17 +45,21 @@ static char base[1024];
 static void ini_path(char *p, size_t n, const char *ext) { snprintf(p, n, "%s%s%s", base, game_id, ext); }
 
 int mach_canvas;
-bool mach_slow;
+bool mach_slow, mach_twin;
+int mach_mech;
 static bool start_full;
 static int scale = 3;
 static void settings(bool save)
 {
     char p[1200];
-    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, scale};
+    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, scale};
     ini_path(p, sizeof p, ".ini");
+    mach_twin = input_stick == STICK_BOTH;
     if (save) { options_save(p, &o); return; }
+    input_both = mach_mechs() > 0;
     options_load(p, &o);
-    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; scale = o.scale;
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; scale = o.scale;
+    mach_twin = input_stick == STICK_BOTH;
 }
 
 static bool helping;
@@ -70,7 +74,7 @@ static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
+enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_MECH, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
 static bool about_wanted;
 
@@ -82,7 +86,7 @@ static bool full(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN
 
 static void help_controls(void)
 {
-    static const char *const stick[STICK_COUNT] = {"Off", "Left stick", "Right stick"};
+    static const char *const stick[STICK_COUNT] = {"Off", "Left stick", "Right stick", "Both sticks"};
     static char caps[ACT_COUNT][2][48];
     NoteRow rows[ACT_COUNT + 2] = {0};
     const char *about;
@@ -106,7 +110,13 @@ static void help_controls(void)
     if (wait >= 0) about = wait == ACT_PANEL ? "Press a button of the controller.\nEsc: leave it as it is." :
                            "A key or button in use elsewhere changes places.\nEsc: leave it as it is.";
 #endif
-    else if (i == BIND_STICK) about = "This stick works as a second direction pad.";
+    else if (i == BIND_STICK && input_stick == STICK_BOTH)
+#ifdef __vita__
+        about = "Left: the legs. Right: the torso turns to where it\npoints. R and L fire weapons A and B, too.";
+#else
+        about = "Left: the legs. Right: the torso turns to where it\npoints. RT, LT and RB fire weapons A, B and C, too.";
+#endif
+    else if (i == BIND_STICK) about = input_both ? "This stick works as a second direction pad. Both:\none for the legs, one for the torso." : "This stick works as a second direction pad.";
     else if (i == BIND_RESET) about = "The buttons of this game as they were at first.";
     else if (*input_about(i)) about = input_about(i);
 #ifdef __vita__
@@ -118,13 +128,13 @@ static void help_controls(void)
     note_panel(game_title, 1, rows, bind_rows, chosen, about);
 }
 
-/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW for the one that was slow at times, and a console has no windows; the next rows move up */
+/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW and ROW_MECH for BattleTech, and a console has no windows; the next rows move up */
 static bool hidden(int row)
 {
 #ifdef __vita__
     if (row == ROW_FULL) return true;
 #endif
-    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows());
+    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows()) || (row == ROW_MECH && !mach_mechs());
 }
 static int place_of(int row) { int i, n = 0; for (i = 0; i < row; i++) n += !hidden(i); return n; }
 static int setting_rows(void) { return place_of(ROW_COUNT); }
@@ -149,7 +159,11 @@ static void help(void)
         "Borderless, at the size of the desktop.",
         "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program.",
         "On, the game becomes slower with many enemies around,\nas on a real Genesis. Off, it keeps its speed.",
+        "",
         "The version, the project's page and the licences."};
+    static const char *const mech[] = {"Your own", "Enemy 1", "Enemy 2", "Enemy 3", "Enemy 4", "Enemy 5"};
+    static const char *const kind[] = {"The mech of the game. The others are the enemies',\nwith your weapons and armour.", "Of middle size, and fast.", "Small, a little slower than your own.",
+        "The tallest and the fastest.", "Heavy, and the slowest.", "The smallest, and quick."};
     static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
     const bool world = scene_exists;
     NoteRow rows[] = {
@@ -162,12 +176,14 @@ static void help(void)
         {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
         {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Console slowdown", NULL, NOTE_SWITCH, mach_slow, false, NULL, false},
+        {NULL, "Your mech", mech[mach_mech], NOTE_CHOICE, false, false, NULL, false},
         {NULL, "About", NULL, NOTE_DO, false, false, NULL, false}};
     char t[200];
     int i, on = row_at(chosen);
     if (page) { help_controls(); return; }
     for (i = 0; i < setting_rows(); i++) rows[i] = rows[row_at(i)];
     snprintf(t, sizeof t, "%s", about[on]);
+    if (on == ROW_MECH) snprintf(t, sizeof t, mach_mech ? "%s Weapons and armour stay\nyours. For one player, from the next mission." : "%s", kind[mach_mech]);
     if (on == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
 #ifndef __vita__
     if (on == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
@@ -229,6 +245,10 @@ static void change(int which, int dir)
         mach_canvas = (mach_canvas + (dir < 0 ? 2 : 1)) % 3;
         help();
         break;
+    case ROW_MECH:
+        mach_mech = (mach_mech + (dir < 0 ? mach_mechs() : 1)) % (mach_mechs() + 1);
+        help();
+        break;
     case ROW_SLOW:
         mach_slow = !mach_slow;
         help();
@@ -258,7 +278,11 @@ static void act(int dir)
     int i;
     if (!page) { change(row_at(chosen), dir); return; }
     i = bind_row[chosen];
-    if (i == BIND_STICK) { input_stick = (input_stick + (dir < 0 ? STICK_COUNT - 1 : 1)) % STICK_COUNT; settings(true); }
+    if (i == BIND_STICK) {
+        const int n = input_both ? STICK_COUNT : STICK_BOTH;
+        input_stick = (input_stick + (dir < 0 ? n - 1 : 1)) % n;
+        settings(true);
+    }
     else if (dir) return;
     else if (i == BIND_RESET) { input_defaults(); settings(true); }
     else input_wait(i, pads, 2);
@@ -518,7 +542,7 @@ static void sound(void)
 
 static uint16_t script(const char *s, uint32_t frame)       /* FRAME:BUTTONS[:HOLD],... as the headless runner's */
 {
-    static const char k[] = "UDLRBCASZYXM";
+    static const char k[] = "UDLRBCASZYXMudlr";              /* the small ones: PAD_TORSO */
     uint16_t b = 0;
     while (s && *s) {
         char *e;
@@ -785,7 +809,7 @@ int main(int argc, char **argv)
     SDL_Joystick *vpad = NULL;
     unsigned was_pad = 0;
     uint16_t p0, p1;
-    int hold[SDL_GAMEPAD_BUTTON_COUNT] = {0}, pull = 0;
+    int hold[SDL_GAMEPAD_BUTTON_COUNT] = {0}, pull = 0, aim = 0;
     const char *wrong;
     Uint64 t0;
     double owed = 0;
@@ -982,6 +1006,7 @@ int main(int argc, char **argv)
             sound();
 #endif
             for (j = 0; j < SDL_GAMEPAD_BUTTON_COUNT; j++) if (hold[j] && !--hold[j]) SDL_SetJoystickVirtualButton(vpad, (int)j, false);
+            if (aim && !--aim) SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHTX, 0);
             if (pull && !--pull) SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
             if (let_go_at && mach_frame_no() >= let_go_at) { SDL_PushEvent(&let_go); let_go_at = 0; }
             for (j = 0; j < keys; j++) if (reached(&key_at[j])) {
@@ -992,7 +1017,8 @@ int main(int argc, char **argv)
                     memset(&k, 0, sizeof k);                /* a union: = {0} may clear its first member only */
                     if (*one == '#') {                      /* a button of the virtual controller, for four frames */
                         int b = SDL_GetGamepadButtonFromString(one + 1);
-                        if (vpad && !strcmp(one, "#trigger")) { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767); pull = 4; }
+                        if (vpad && !strcmp(one, "#aim")) { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHTX, 32767); aim = 4; }
+                        else if (vpad && !strcmp(one, "#trigger")) { SDL_SetJoystickVirtualAxis(vpad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767); pull = 4; }
                         else if (vpad && b >= 0) { SDL_SetJoystickVirtualButton(vpad, b, true); hold[b] = 4; }
                         continue;
                     }

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include "genesis.h"
 #include "machine.h"
+#include "pad.h"
 #include "scene.h"
 #include "view.h"
 #include "sha1.h"
@@ -65,6 +66,7 @@ bool mach_accepts(const char *path)
 }
 
 bool mach_slows(void) { return scene_slows; }
+int mach_mechs(void) { return scene_mechs; }
 double mach_hz(void) { return 53693175.0 / (262 * 3420); }
 bool mach_frame(uint16_t p0, uint16_t p1)
 {
@@ -72,7 +74,12 @@ bool mach_frame(uint16_t p0, uint16_t p1)
     vdp_only_over = view_scene() != NULL;
 #endif
     gen_extra = scene_slows && !mach_slow ? 3 * 488 : 0;    /* four times as fast, where it is needed */
-    gen_pad[0] = p0; gen_pad[1] = p1; gen_frame(); return true;
+    scene_mech(mach_mech);
+    if (scene_twin(mach_twin)) {                            /* the first pad has the torso and the buttons, the second one the legs */
+        p1 |= p0 & 15;
+        p0 = (uint16_t)((p0 & 0xff0) | p0 >> PAD_TORSO);
+    }
+    gen_pad[0] = p0 & 0xfff; gen_pad[1] = p1 & 0xfff; gen_frame(); return true;
 }
 uint32_t mach_frame_no(void) { return gen_frame_no; }
 int mach_audio(int16_t *out, int max) { return gen_audio(out, max); }
