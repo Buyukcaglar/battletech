@@ -188,14 +188,23 @@ static void draw_text(int window_w, int window_h)
     words(big.foot, m + u * 1.2f, h - m - u * 0.95f, u * 0.8f, DIM);
 }
 
-static void draw_line(int window_h)
+static void draw_line(int window_h)              /* up to four lines */
 {
-    float u = fmaxf((float)window_h / 36, 13), w = words(text, 0, 0, u, 0) + u * 1.9f, m = u * 0.4f;
-    clear(w + 2 * m, u * 2 + 2 * m);
-    box(m, m * 1.3f, m + w, m * 1.3f + u * 2, u * 0.5f, 0x90000000u, 0x90000000u, m);
-    box(m, m, m + w, m + u * 2, u * 0.5f, 0xf01c2530u, 0xf0131a22u, 1);
-    box(m + u * 0.5f, m + u * 0.55f, m + u * 0.68f, m + u * 1.45f, u * 0.09f, GOLD, GOLD, 1);
-    words(text, m + u * 1.15f, m + u, u, INK);
+    float u = fmaxf((float)window_h / 36, 13), w = 0, m = u * 0.4f, h;
+    char t[sizeof text], *line[4], *p;
+    int i, n = 0;
+    snprintf(t, sizeof t, "%s", text);
+    for (p = t; p && n < 4; n++) {
+        line[n] = p;
+        if ((p = strchr(p, '\n'))) *p++ = 0;
+        w = fmaxf(w, words(line[n], 0, 0, u, 0) + u * 1.9f);
+    }
+    h = u * (2 + 1.25f * (float)(n - 1));
+    clear(w + 2 * m, h + 2 * m);
+    box(m, m * 1.3f, m + w, m * 1.3f + h, u * 0.5f, 0x90000000u, 0x90000000u, m);
+    box(m, m, m + w, m + h, u * 0.5f, 0xf01c2530u, 0xf0131a22u, 1);
+    box(m + u * 0.5f, m + u * 0.55f, m + u * 0.68f, m + h - u * 0.55f, u * 0.09f, GOLD, GOLD, 1);
+    for (i = 0; i < n; i++) words(line[i], m + u * 1.15f, m + u * (1 + 1.25f * (float)i), u, INK);
 }
 
 static void draw_panel(int window_w, int window_h)

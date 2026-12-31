@@ -92,9 +92,9 @@ uint32_t io_read(uint32_t a, int size)
     return io_read8(a) << 8 | io_read8(a | 1);
 }
 
+static bool busreq, reset = true;                /* what was written to the Z80's two lines */
 void io_write(uint32_t a, uint32_t v, int size)
 {
-    static bool busreq, reset = true;
     if (a >= 0xc00000u) { if (!quiet || (a & 0x1f) < 0x10) vdp_write(a, v, size); return; }
     if (quiet) return;
     if (a >= 0xa00000u && a < 0xa10000u) {
@@ -228,6 +228,7 @@ void gen_frame(void)
         }
         if (stopped) { M.cyc = M.ev; continue; }
         pc = M.pc & 0xffffffu;
+        if (pc == scene_hooks[0] || pc == scene_hooks[1]) { scene_hook(pc); pc = M.pc & 0xffffffu; }
         r = pc < ROM_SPACE && !(pc & 1) ? region_at[pc >> 1] : 0;
         if (r && !force_interp && !gen_interp_only) {
             (*rt_regions[r - 1].fn)();
@@ -300,6 +301,19 @@ uint32_t gen_state_hash(void)
     for (i = 0; i < 0x10000; i++) h = (h ^ g_ram[i]) * 16777619u;
     for (i = 0; i < 0x10000; i++) h = (h ^ vdp_vram[i]) * 16777619u;
     return h;
+}
+
+void gen_state(State *s)
+{
+    STATE(s, M);
+    state_mem(s, g_ram, 0x10000);
+    STATE(s, gen_frame_no); STATE(s, force_interp); STATE(s, stopped);
+    STATE(s, frame_mclk); STATE(s, line); STATE(s, half); STATE(s, next_event); STATE(s, gen_held);
+    STATE(s, pad_data); STATE(s, pad_ctrl); STATE(s, pad_phase); STATE(s, pad_time); STATE(s, busreq); STATE(s, reset);
+    vdp_state(s);
+    snd_state(s);
+    scene_state(s);
+    if (!state_saving(s)) scene_age++;
 }
 
 bool gen_init(const uint8_t *rom, size_t size)

@@ -22,6 +22,7 @@
 #endif
 #endif
 #include "z80.h"
+#include <stddef.h>
 
 static uint8_t zram[0x2000];
 static z80 Z;
@@ -89,6 +90,7 @@ static int psg_sample(void)              /* one YM2612 sample: 144 of the 68000'
 /* ------------------------------------------------------------------ YM2612 */
 static int16_t clip(int v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
+static double dc[2];                     /* the console's output capacitors take the constant part away (5 Hz) */
 static void sound_clock(void)
 {
 #ifdef FM_FAST                           /* the whole sample when its last clock comes */
@@ -107,7 +109,6 @@ static void sound_clock(void)
     if (++acc_n == 24) {
         int p = psg_sample();
         if (out_w - out_r < OUT_MAX) {
-            static double dc[2];         /* the console's output capacitors take the constant part away (5 Hz) */
             int c;
             for (c = 0; c < 2; c++) {
                 double v = (acc[c] * 11 + p) * 0.75;
@@ -127,6 +128,7 @@ static atomic_uint q_in, q_out;
 static atomic_uint goal, reached;        /* YM2612 clocks, low 32 bits: the sound may be made up to goal */
 static uint32_t told;
 static sem_t work;
+static pthread_mutex_t at_work = PTHREAD_MUTEX_INITIALIZER;   /* held while the chips' sound is made */
 static bool started;
 static ym3438_t timers;
 bool gen_sound_wait;
@@ -147,6 +149,29 @@ static void sound_to(uint32_t at)
     atomic_store_explicit(&reached, n, memory_order_release);
 }
 
+/* all that is wanted up to goal */
+static void sound_work(void)
+{
+    uint32_t to, r;
+    to = atomic_load_explicit(&goal, memory_order_acquire);
+    while ((r = atomic_load_explicit(&q_out, memory_order_relaxed)) != atomic_load_explicit(&q_in, memory_order_acquire)) {
+        const uint32_t at = queue[r % QUEUE].at;
+        const uint8_t where = queue[r % QUEUE].to, v = queue[r % QUEUE].v;
+        if ((int32_t)(at - to) > 0) break;
+        sound_to(at);
+        if (where == TO_PSG) psg_set(v);
+#ifdef FM_FAST
+        else if (where == TO_RESET) fm_reset();
+        else fm_write(where, v);
+#else
+        else if (where == TO_RESET) OPN2_Reset(&ym);
+        else OPN2_Write(&ym, where, v);
+#endif
+        atomic_store_explicit(&q_out, r + 1, memory_order_release);
+    }
+    sound_to(to);
+}
+
 static void *sound_thread(void *arg)
 {
     (void)arg;
@@ -155,25 +180,10 @@ static void *sound_thread(void *arg)
     sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0x10000100 - 31);       /* before the drawing there */
 #endif
     for (;;) {
-        uint32_t to, r;
         sem_wait(&work);
-        to = atomic_load_explicit(&goal, memory_order_acquire);
-        while ((r = atomic_load_explicit(&q_out, memory_order_relaxed)) != atomic_load_explicit(&q_in, memory_order_acquire)) {
-            const uint32_t at = queue[r % QUEUE].at;
-            const uint8_t where = queue[r % QUEUE].to, v = queue[r % QUEUE].v;
-            if ((int32_t)(at - to) > 0) break;
-            sound_to(at);
-            if (where == TO_PSG) psg_set(v);
-#ifdef FM_FAST
-            else if (where == TO_RESET) fm_reset();
-            else fm_write(where, v);
-#else
-            else if (where == TO_RESET) OPN2_Reset(&ym);
-            else OPN2_Write(&ym, where, v);
-#endif
-            atomic_store_explicit(&q_out, r + 1, memory_order_release);
-        }
-        sound_to(to);
+        pthread_mutex_lock(&at_work);
+        sound_work();
+        pthread_mutex_unlock(&at_work);
     }
     return NULL;
 }
@@ -355,6 +365,37 @@ void snd_z80_space_write(uint32_t a, uint32_t v)
     if (a >= 0x4000) snd_sync(gen_now());
     Z.cyc = 0;
     zwrite(NULL, (uint16_t)a, (uint8_t)v);
+}
+
+/* What the player has not heard yet of the state before is dropped. */
+void snd_state(State *s)
+{
+#ifdef SOUND_THREAD
+    pthread_mutex_lock(&at_work);        /* the thread has nothing to do then: this side does the rest */
+    told = (uint32_t)ym_pos;
+    atomic_store(&goal, told);
+    sound_work();
+#endif
+    state_mem(s, zram, sizeof zram);
+    state_io(s, (uint8_t *)&Z + offsetof(z80, pc), sizeof Z - offsetof(z80, pc));
+    STATE(s, bank); STATE(s, busreq); STATE(s, zreset); STATE(s, ztime);
+    STATE(s, ym_pos); STATE(s, acc); STATE(s, acc_n); STATE(s, dc);
+    STATE(s, psg_tone); STATE(s, psg_cnt); STATE(s, psg_latch); STATE(s, psg_vol); STATE(s, psg_out); STATE(s, psg_lfsr); STATE(s, psg_frac);
+#ifdef SOUND_THREAD
+    STATE(s, timers);
+#endif
+#ifdef FM_FAST
+    fm_state(s);
+#else
+    STATE(s, ym);
+#endif
+    if (!state_saving(s)) out_r = out_w;
+#ifdef SOUND_THREAD
+    told = (uint32_t)ym_pos;
+    atomic_store(&goal, told);
+    atomic_store(&reached, told);
+    pthread_mutex_unlock(&at_work);
+#endif
 }
 
 void psg_write(uint32_t v, int64_t cyc) { snd_sync(cyc); psg_send(v); }

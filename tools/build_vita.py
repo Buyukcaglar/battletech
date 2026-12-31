@@ -28,7 +28,7 @@ SHORT = {'desert': 'Desert Strike', 'desert-gen': 'Desert Strike (Genesis)', 'ju
 DATA = {'desert': 'DesertStrike', 'desert-gen': 'DesertStrikeGenesis', 'jungle': 'JungleStrike', 'jungle-gen': 'JungleStrikeGenesis',
         'urban': 'UrbanStrike', 'battletech': 'BattleTech'}
 LIBS = ('SDL3 m SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub SceAudio_stub SceAudioIn_stub SceSysmodule_stub '
-        'SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub ScePower_stub SceProcessmgr_stub SceCamera_stub').split()
+        'SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub ScePower_stub SceProcessmgr_stub SceCamera_stub SceRtc_stub').split()
 SHADERS = ('vertex', 'plain', 'rows', 'rows_apart', 'rows_bare', 'rows_apart_bare', 'lines', 'tube', 'tube_rim', 'glow', 'glow_down', 'note')      # as cg_program in src/vita/shaders.h
 
 
@@ -47,7 +47,7 @@ def jobs_of(game, path):
         jobs = [(os.path.join(SRC, 'genesis', 'opn2_split.c'), j[1].replace('ym3438.o', 'opn2_split.o'), j[2]) if j[0].endswith('ym3438.c') else
                 (j[0], j[1], j[2] + ['-DSOUND_THREAD', '-DFM_FAST']) if j[0].endswith(('sound.c', 'headless.c')) else j for j in jobs]
     if machine_of(game) == 'genesis':
-        jobs.append((os.path.join(SRC, 'genesis', 'fm_fast.cpp'), os.path.join(build.B, 'obj', 'genesis', 'fm_fast.o'), ['-O3', '-w', '-std=c++17', '-fno-exceptions', '-fno-rtti', '-I' + os.path.join(TP, 'ymfm')]))
+        jobs.append((os.path.join(SRC, 'genesis', 'fm_fast.cpp'), os.path.join(build.B, 'obj', 'genesis', 'fm_fast.o'), ['-O3', '-w', '-std=c++17', '-fno-exceptions', '-fno-rtti', '-I' + os.path.join(SRC, 'host'), '-I' + os.path.join(TP, 'ymfm')]))
         jobs += [(os.path.join(TP, 'ymfm', n + '.cpp'), os.path.join(build.B, 'obj', 'genesis', n + '.o'), ['-O3', '-w', '-std=c++17', '-fno-exceptions', '-fno-rtti'])
                  for n in ('ymfm_opn', 'ymfm_ssg', 'ymfm_adpcm')]
     jobs.append((os.path.join(SRC, machine_of(game), 'scene_%s.c' % game), os.path.join(o, 'scene_game.o'), ['-O2'] + inc))

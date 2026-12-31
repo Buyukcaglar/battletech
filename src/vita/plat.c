@@ -3,6 +3,7 @@
  *
  * The program may use three of the console's four cores: the game has the first for itself, the sound chips are on the second
  * (sound.c of both machines, src/dos/synth.cpp), the main loop is on the third, and these two draw the pictures. */
+#include <psp2/rtc.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/stat.h>
@@ -31,6 +32,15 @@ void vita_log(const char *fmt, ...)
     fflush(log_file);
 }
 
+void vita_date(int64_t unix_time, int out[5])
+{
+    SceRtcTick utc = {(SceUInt64)(unix_time + 62135596800) * 1000000}, local = utc;      /* microseconds since the year 1 */
+    SceDateTime d;
+    sceRtcConvertUtcToLocalTime(&utc, &local);
+    memset(&d, 0, sizeof d);
+    sceRtcSetTick(&d, &local);
+    out[0] = d.year; out[1] = d.month; out[2] = d.day; out[3] = d.hour; out[4] = d.minute;
+}
 uint64_t vita_us(void) { return sceKernelGetProcessTimeWide(); }
 
 /* ---- the drawing threads */

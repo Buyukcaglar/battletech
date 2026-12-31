@@ -8,6 +8,8 @@
  * FILE: the cartridge, or the folder of a DOS game. Without it: the path in GAME.rom beside the program, else what lies
  * there. Settings changed by key are kept in GAME.ini there.
  *
+ * F5 and F11 save and load the game as it is, GAME-1.quick to GAME-5.quick there.
+ *
  * Keys and controller buttons: input.c; F1 shows and changes them. */
 #define SDL_MAIN_HANDLED
 #define WIN32_LEAN_AND_MEAN
@@ -33,6 +35,7 @@ extern const char vita_data[];                                   /* the folder f
 #include "note.h"
 #include "options.h"
 #include "pad.h"
+#include "state.h"
 #include "video.h"
 #include "view.h"
 
@@ -48,17 +51,17 @@ int mach_canvas;
 bool mach_slow, mach_twin;
 int mach_mech;
 static bool start_full;
-static int scale = 3;
+static int scale = 3, slot = 1;
 static void settings(bool save)
 {
     char p[1200];
-    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, scale};
+    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, slot, scale};
     ini_path(p, sizeof p, ".ini");
     mach_twin = input_stick == STICK_BOTH;
     if (save) { options_save(p, &o); return; }
     input_both = mach_mechs() > 0;
     options_load(p, &o);
-    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; scale = o.scale;
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; slot = o.slot; scale = o.scale;
     mach_twin = input_stick == STICK_BOTH;
 }
 
@@ -74,7 +77,7 @@ static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_MECH, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
+enum { ROW_SAVE, ROW_LOAD, ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_MECH, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
 static bool about_wanted;
 
@@ -138,11 +141,68 @@ static bool hidden(int row)
 }
 static int place_of(int row) { int i, n = 0; for (i = 0; i < row; i++) n += !hidden(i); return n; }
 static int setting_rows(void) { return place_of(ROW_COUNT); }
+
+/* ---- quicksaves. The machine must be between two frames: on the Vita its own thread does it. */
+enum { QUICK_NONE, QUICK_SAVE, QUICK_LOAD };
+static bool paused;
+static const char *slot_name(void) { static char t[16]; snprintf(t, sizeof t, "Slot %d", slot); return t; }
+static void slot_path(char *p, size_t n) { char x[16]; snprintf(x, sizeof x, "-%d.quick", slot); ini_path(p, n, x); }
+static const char *slot_time(void)                          /* NULL: it is empty */
+{
+    static char t[40];
+    char p[1200];
+    int64_t at;
+    int d[5];
+    slot_path(p, sizeof p);
+    if (!(at = state_time(p))) return NULL;
+#ifdef __vita__
+    vita_date(at, d);
+#else
+    {
+        SDL_DateTime q;
+        if (!SDL_TimeToDateTime(SDL_SECONDS_TO_NS(at), &q, true)) return NULL;
+        d[0] = q.year; d[1] = q.month; d[2] = q.day; d[3] = q.hour; d[4] = q.minute;
+    }
+#endif
+    snprintf(t, sizeof t, "%04d-%02d-%02d %02d:%02d", d[0], d[1], d[2], d[3], d[4]);
+    return t;
+}
+static const char *quick_do(int what)
+{
+    char p[1200];
+    slot_path(p, sizeof p);
+    return what == QUICK_SAVE ? mach_save(p) : mach_load(p);
+}
+static void quick_done(int what, const char *wrong)
+{
+    char t[200];
+    if (wrong) snprintf(t, sizeof t, "Slot %d was not %s.\n%s", slot, what == QUICK_SAVE ? "saved" : "loaded", wrong);
+    else snprintf(t, sizeof t, "Slot %d: %s", slot, what == QUICK_SAVE ? "saved" : "loaded");
+    note_show(t, wrong ? 5 : 2.5);
+}
+#ifdef __vita__
+static atomic_int quick_want;                               /* for the game's thread; it answers with quick_is and quick_wrong */
+static atomic_int quick_is;
+static const char *quick_wrong;
+#endif
+static void panel(bool open);
+static void quick(int what)
+{
+    if (helping) panel(false);
+    paused = false;
+#ifdef __vita__
+    if (!atomic_load(&quick_want)) atomic_store(&quick_want, what);
+#else
+    quick_done(what, quick_do(what));
+#endif
+}
+
 static int row_at(int place) { int i; for (i = 0; i < ROW_COUNT; i++) if (!hidden(i) && !place--) return i; return ROW_ABOUT; }
 
 static void help(void)
 {
     static const char *const about[ROW_COUNT] = {
+        "", "",
         "Shows more of the map at the sides,\ninstead of black bars.",
         "Draws steps between the game's pictures, so that\nflying and scrolling look smoother.",
 #ifdef __vita__
@@ -167,6 +227,8 @@ static void help(void)
     static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
     const bool world = scene_exists;
     NoteRow rows[] = {
+        {"F5", "Quick save", slot_name(), NOTE_CHOICE, false, false, NULL, false},
+        {"F11", "Quick load", slot_name(), NOTE_CHOICE, false, false, NULL, false},
         {"F6", "Widescreen", NULL, NOTE_SWITCH, view_opt.wide, !world, NULL, false},
         {"F7", "Smooth motion", NULL, NOTE_SWITCH, view_opt.smooth, !world, NULL, false},
         {"F8", "CRT filter", crt_name[opt.crt], NOTE_CHOICE, false, false, NULL, false},
@@ -183,6 +245,11 @@ static void help(void)
     if (page) { help_controls(); return; }
     for (i = 0; i < setting_rows(); i++) rows[i] = rows[row_at(i)];
     snprintf(t, sizeof t, "%s", about[on]);
+    if (on == ROW_SAVE || on == ROW_LOAD) {
+        const char *when = slot_time(), *key = mach_console ? "Cross" : "Enter";
+        if (when) snprintf(t, sizeof t, "Saved on %s. Left and right: another slot.\n%s: %s", when, key, on == ROW_LOAD ? "go on from there." : "save the game here, in its place.");
+        else snprintf(t, sizeof t, "Nothing is saved here yet. Left and right: another slot.%s%s%s", on == ROW_SAVE ? "\n" : "", on == ROW_SAVE ? key : "", on == ROW_SAVE ? ": save the game as it is now." : "");
+    }
     if (on == ROW_MECH) snprintf(t, sizeof t, mach_mech ? "%s Weapons and armour stay\nyours. For one player, from the next mission." : "%s", kind[mach_mech]);
     if (on == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
 #ifndef __vita__
@@ -208,6 +275,12 @@ static void change(int which, int dir)
     char t[100];
     if (!page) chosen = place_of(which);
     switch (which) {
+    case ROW_SAVE:
+    case ROW_LOAD:                                          /* an arrow: another slot */
+        if (!dir) { quick(which == ROW_SAVE ? QUICK_SAVE : QUICK_LOAD); return; }
+        slot = (slot - 1 + (dir < 0 ? SLOTS - 1 : 1)) % SLOTS + 1;
+        help();
+        break;
     case ROW_ABOUT:
         about_wanted = dir == 0;                            /* the main loop opens it */
         return;
@@ -586,6 +659,16 @@ static int game_thread(SceSize n, void *arg)
     while (!atomic_load(&game_over)) {
         const double now = (double)vita_us(), period = 1e6 / mach_hz();
         uint64_t t;
+        if (atomic_load(&quick_want) && !atomic_load(&quick_is)) {      /* the main loop resets quick_want when it has told it */
+            const int what = atomic_load(&quick_want);
+            t = vita_us();
+            quick_wrong = quick_do(what);
+            vita_log("%s slot %d: %s, %u ms", what == QUICK_SAVE ? "save" : "load", slot, quick_wrong ? quick_wrong : "done", (unsigned)((vita_us() - t) / 1000));
+            sound_frames = 0;                               /* the silence is no gap */
+            due = (double)vita_us();
+            atomic_store(&quick_is, 1);
+            continue;
+        }
         if (atomic_load(&game_stop)) { atomic_store(&game_rests, true); sound_frames = 0; due = now; sceKernelDelayThread(4000); continue; }
         atomic_store(&game_rests, false);
         if (now < due) { sceKernelDelayThread((unsigned)(due - now) + 1); continue; }
@@ -803,7 +886,7 @@ int main(int argc, char **argv)
     unsigned poke_at = 0, poke_a = 0, poke_v = 0;
 #endif
     int i, size_w = 0, size_h = 0;
-    bool want_vpad = false, mute = false, run = true, pause = false;
+    bool want_vpad = false, mute = false, run = true;
     const char *key[16];
     uint32_t key_at[16], keys = 0, j;
     SDL_Joystick *vpad = NULL;
@@ -884,7 +967,15 @@ int main(int argc, char **argv)
 #endif
     {
         SDL_AudioSpec sp = {SDL_AUDIO_S16, 2, (int)(mach.rate + 0.5)};
+#ifdef __vita__                          /* the console refuses rates above 48,000, as the Genesis' 53,267: SDL converts */
+        const SDL_AudioSpec device = {SDL_AUDIO_S16, 2, 48000};
+        audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, NULL, NULL);
+        if (audio && !SDL_SetAudioStreamFormat(audio, &sp, NULL)) { SDL_DestroyAudioStream(audio); audio = NULL; }
+        if (audio) vita_log("sound: %d Hz, played at %d Hz", sp.freq, device.freq);
+        else vita_log("NO SOUND: %s", SDL_GetError());
+#else
         audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &sp, NULL, NULL);
+#endif
         if (audio && mute) SDL_SetAudioStreamGain(audio, 0);
         if (audio) SDL_ResumeAudioStreamDevice(audio);
     }
@@ -967,12 +1058,14 @@ int main(int argc, char **argv)
                 else if (c == SDLK_ESCAPE && helping) panel(false);
                 else if (c == SDLK_RETURN && helping) act(0);
                 else if (c == SDLK_TAB && helping) turn_page(!page);
+                else if (c == SDLK_F5) quick(QUICK_SAVE);
+                else if (c == SDLK_F11) quick(QUICK_LOAD);
                 else if (c == SDLK_F6) change(ROW_WIDE, 1);
                 else if (c == SDLK_F7) change(ROW_SMOOTH, 1);
                 else if (c == SDLK_F8) change(ROW_CRT, 1);
                 else if (c == SDLK_F9) change(ROW_SHAPE, 1);
                 else if (c == SDLK_F10) change(ROW_INTEGER, 1);
-                else if (c == SDLK_P && !helping) { pause = !pause; note_show(pause ? "Paused" : NULL, 0); }
+                else if (c == SDLK_P && !helping) { paused = !paused; note_show(paused ? "Paused" : NULL, 0); }
             }
         }
         if (about_wanted) {
@@ -980,7 +1073,14 @@ int main(int argc, char **argv)
             about();
             t0 = SDL_GetPerformanceCounter();               /* the game has waited */
         }
-        stop = pause || (helping && !shots);                 /* a test goes on, to take its picture */
+#ifdef __vita__
+        if (atomic_load(&quick_is)) {
+            quick_done(atomic_load(&quick_want), quick_wrong);
+            atomic_store(&quick_want, QUICK_NONE);
+            atomic_store(&quick_is, 0);
+        }
+#endif
+        stop = paused || (helping && !shots);                 /* a test goes on, to take its picture */
 #ifdef __vita__
         (void)t; (void)owed; (void)t0;
         atomic_store(&game_stop, stop);

@@ -30,9 +30,15 @@ enemies act as they always did. Zoomed out far, one can see both.
 Another engine, and simpler to read: `scene_battletech.c` calls only one of the game's routines, the one that decides which sprites stand
 before the trees and walls (`ABOVE`). The map is two arrays of
 bytes that name blocks of 32x32 pixels, and every object has records that name its picture, whose tiles are read from
-the cartridge. The status display and the messages are the hardware's first sprites; they go to the layer of messages.
-- Enemies further than 100 pixels from the original screen do not exist in the game, so at a wide zoom they appear
-  inside the picture.
+the cartridge. The status display and the messages are the hardware's first sprites; they go to the layer of messages: the
+first four, and the 8x8 letters right behind them, known by their tiles (`vdp_over_text`). The game's own count of letters is a tick ahead
+of the picture, and once put a piece of the mech into that layer while a text ran through.
+- The scene begins with the fade-in of a mission, before the main loop (`fades_in`); all of the world is there by then.
+- **Enemies in all of the picture** (`scene_reach`, `scene_hook`). The game lets an enemy live within 32 pixels of its own screen and stores
+  it away beyond 100. With a wider picture the same is done around what is shown: the game's own routine wakes them, the nearest first.
+  It has 20 places for living enemies, and six stay free for its own; so at the widest zoom some of a crowded map still sleep.
+  Those that rise out of the ground near the player do so as before. Not with two players. Without the wide view nothing changes:
+  29 states of 2,900 frames are the same.
 - **Slowdown.** A tick has two halves, each ended by a wait for the vertical blank: the picture (one frame) and the movement of
   all (two), so 20 ticks a second. With many enemies the console's processor needed a frame more, and the whole game became
   slower. `scene_working` tells when a half is in the last frame it may take; then the recompiled code gets four times the
@@ -46,6 +52,9 @@ the cartridge. The status display and the messages are the hardware's first spri
 - BattleTech, the enemies' mechs for the player (`scene_mech`): a mech is made from a list of fields in the cartridge, the same for the
   player and the enemies. The list and the tables of pictures are written anew behind the cartridge's end (2 MB of 4), because
   the player's mech has more frames and other colours; the player's list is led there. With the own mech nothing is changed.
+  The game draws the player's body 4 pixels lower than an enemy's and moves only an enemy's legs with the sway; the copied pictures
+  make up for both. The speed is the enemy's: measured for all five, a copy goes 7, 4, 8, 3 and 6
+  pixels in every tick, and the enemy twice that in every second one.
 - The game's own zoom (half size, when two players part) is handled in the code but was not seen in a test.
 
 ## Checks

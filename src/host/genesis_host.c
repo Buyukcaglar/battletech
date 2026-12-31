@@ -70,16 +70,26 @@ int mach_mechs(void) { return scene_mechs; }
 double mach_hz(void) { return 53693175.0 / (262 * 3420); }
 bool mach_frame(uint16_t p0, uint16_t p1)
 {
+    int x, y, w, h;
 #ifdef __vita__                                             /* saves a fifth of its time while the world is drawn by scene.c */
     vdp_only_over = view_scene() != NULL;
 #endif
     gen_extra = scene_slows && !mach_slow ? 3 * 488 : 0;    /* four times as fast, where it is needed */
     scene_mech(mach_mech);
+    if (view_place(&x, &y, &w, &h)) scene_reach(x, y, w, h);
+    else if (!scene_busy() || !(view_opt.wide || view_opt.smooth || view_opt.zoom)) scene_reach(0, 0, 0, 0);      /* it stays for the moment after a quick load */
     if (scene_twin(mach_twin)) {                            /* the first pad has the torso and the buttons, the second one the legs */
         p1 |= p0 & 15;
         p0 = (uint16_t)((p0 & 0xff0) | p0 >> PAD_TORSO);
     }
     gen_pad[0] = p0 & 0xfff; gen_pad[1] = p1 & 0xfff; gen_frame(); return true;
+}
+const char *mach_save(const char *path) { return state_save(path, game_id, GEN_LAYOUT, gen_state); }
+const char *mach_load(const char *path)
+{
+    const char *wrong = state_load(path, game_id, GEN_LAYOUT, gen_state);
+    if (!wrong) view_lost();
+    return wrong;
 }
 uint32_t mach_frame_no(void) { return gen_frame_no; }
 int mach_audio(int16_t *out, int max) { return gen_audio(out, max); }

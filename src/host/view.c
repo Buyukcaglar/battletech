@@ -71,6 +71,14 @@ void view_show(Scene *scene)
     par_unlock(LOCK_VIEW);
 }
 
+bool view_place(int *x, int *y, int *w, int *h)
+{
+    const Shot *c = cur;
+    if (!c->scene.valid) return false;
+    *x = (int)c->x; *y = (int)c->y; *w = c->w; *h = c->h;
+    return true;
+}
+
 void view_lost(void) { cur->scene.valid = false; }
 Scene *view_scene(void) { return cur->scene.valid ? &cur->scene : NULL; }
 unsigned view_frame(void) { return cur->frame; }

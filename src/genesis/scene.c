@@ -14,12 +14,14 @@ void scene_colors(Scene *s)
     for (i = 0; i < 64; i++) { s->rgb[i] = vdp_rgb(i); s->dark[i] = vdp_rgb_lum(0, i); s->light[i] = vdp_rgb_lum(2, i); }
 }
 
+uint32_t scene_age;
 SceneMap *scene_map(int x, int y, uint32_t key, bool *found)
 {
     static SceneMap maps[SCENE_VIEWS + 10];
     static uint32_t clock;
     SceneMap *old = &maps[0];
     size_t i;
+    key ^= scene_age * 2654435761u;
     clock++;
     for (i = 0; i < sizeof maps / sizeof maps[0]; i++) {
         SceneMap *m = &maps[i];

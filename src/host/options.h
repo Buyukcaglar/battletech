@@ -12,10 +12,11 @@ typedef struct Options {
     int canvas;                              /* DOS: what plays as the Roland Sound Canvas, CANVAS_* of synth.h */
     bool slow;                               /* BattleTech: slower with many enemies, as on the console */
     int mech;                                /* BattleTech: whose mech the player has; 0: the own */
+    int slot;                                /* of the quicksaves, from 1 */
     int scale;                               /* the window's first size: times the game's lines */
 } Options;
-enum { SCALE_MIN = 1, SCALE_MAX = 8 };
-#define OPTIONS_DEFAULT {{CRT_OFF, true, false}, {true, true, 0}, false, 0, false, 0, 3}
+enum { SCALE_MIN = 1, SCALE_MAX = 8, SLOTS = 5 };
+#define OPTIONS_DEFAULT {{CRT_OFF, true, false}, {true, true, 0}, false, 0, false, 0, 1, 3}
 
 /* the keys and buttons of input.c, too, after its input_init. What the file does not have stays as it is. */
 void options_load(const char *path, Options *o);

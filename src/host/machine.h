@@ -28,7 +28,9 @@ const char *mach_start(const char *path, const char *base);     /* path: the use
 bool mach_accepts(const char *path);             /* is this the file, or for a DOS game the folder, the program was made from? */
 double mach_hz(void);                           /* pictures a second, now */
 bool mach_frame(uint16_t pad0, uint16_t pad1);  /* until the next picture; PAD_*. False: the game has ended */
-uint32_t mach_frame_no(void);
+const char *mach_save(const char *path);        /* a quicksave, between two frames; returns what is wrong, NULL: done */
+const char *mach_load(const char *path);        /* what is wrong: the game goes on as it was */
+uint32_t mach_frame_no(void);                   /* a load may take it back */
 int mach_audio(int16_t *out, int max);          /* stereo samples made since the last call */
 const uint32_t *mach_picture(int *pitch, int *w, int *h);       /* 0xffRRGGBB */
 extern const bool mach_overlay_stays;            /* its pixels are left alone until the call after the next */

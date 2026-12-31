@@ -81,9 +81,17 @@ extern const int scene_mechs;            /* how many mechs the player can choose
 void scene_mech(int n);                  /* 0: the player's own. Counts from the next mission */
 bool scene_twin(bool on);                /* legs and torso by two pads; true: now, the second pad is for the legs */
 
+/* The part of the world that is shown, set before every frame (w 0: only the game's own picture): there, things have to live. */
+void scene_reach(int x, int y, int w, int h);
+extern const uint32_t scene_hooks[2];    /* two routines of the game: scene_hook is called when one begins (odd: none) */
+void scene_hook(uint32_t pc);
+
 void scene_frame(void);                  /* after every frame, before anything is shown: the game's defaults we change */
 
+void scene_state(State *s);              /* what the scene knows of the game's run, for gen_state */
+
 /* ---- scene.c */
+extern uint32_t scene_age;               /* belongs to the key of all that is kept: another state was loaded when it is another */
 void scene_start(void);                  /* from now on every tick is taken (view.c) */
 /* The kept map for this place, or one to fill (*found false). */
 SceneMap *scene_map(int x, int y, uint32_t key, bool *found);

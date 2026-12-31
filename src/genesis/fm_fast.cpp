@@ -18,3 +18,12 @@ void fm_sample(int out[2])
     out[0] = o.data[0];
     out[1] = o.data[1];
 }
+void fm_state(State *s)
+{
+    std::vector<uint8_t> b;
+    { ymfm::ymfm_saved_state now(b, true); chip.save_restore(now); }       // how much it is, and what
+    state_io(s, b.data(), b.size());
+    if (state_saving(s)) return;
+    ymfm::ymfm_saved_state then(b, false);
+    chip.save_restore(then);
+}

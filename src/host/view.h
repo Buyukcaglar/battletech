@@ -47,6 +47,7 @@ struct Scene *view_scene(void);
 unsigned view_frame(void);
 /* The window's shape in game pixels (width by height), known before the next tick. */
 void view_shape(double pixels_wide_by_high);
+bool view_place(int *x, int *y, int *w, int *h);         /* the part of the world that is shown; false: only the game's own picture */
 #ifdef __vita__
 extern unsigned view_clock;              /* the frame `ahead` counts from: the game's own number runs on meanwhile */
 #endif

@@ -11,6 +11,11 @@
  *                      [--tour FROM:SPEED:ROW:ADDR:OFFSET[:FIRST]]   moves the player over the whole map, line by line; its x and
  *                      y (+4) are at ADDR, or where the pointer at OFFSET of the object at ADDR points; FIRST: the row to begin with
  *                      [--hold FROM:ADDR:WORD]   writes the word before every frame (up to 4 times)
+ *                      [--mech N]   BattleTech: the player has the enemy's mech N
+ *                      [--reach WxH]  enemies live in so much of the world around the screen
+ *                      [--torso FROM:KEY:LENGTH,...]   BattleTech: two sticks, these keys for the torso, --input's for the legs
+ *                      [--state FRAME:FILE]   a quicksave when so many frames are done
+ *                      [--load FRAME:FILE]   loads one then; the frames count on from where it was made
  * BUTTONS are letters: U D L R A B C X Y Z S (start). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -168,7 +173,8 @@ int main(int argc, char **argv)
     struct { uint32_t at, a, v; } poke[16];
     struct { uint32_t at, a, v; } hold[4];
     struct { uint32_t from, to; uint16_t b; } to[64];
-    int a, npoke = 0, nhold = 0, mech = 0, nto = 0;
+    struct { uint32_t at; const char *file; } state = {~0u, NULL}, back = {~0u, NULL};
+    int a, npoke = 0, nhold = 0, mech = 0, nto = 0, reach_w = 0, reach_h = 0;
     bool twin = false;
     if (argc < 2) { fprintf(stderr, "usage: %s ROM [options]\n", argv[0]); return 2; }
     for (a = 2; a < argc; a++) {
@@ -194,6 +200,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--hold")) { if (nhold == 4 || sscanf(argv[++a], "%u:%x:%x", &hold[nhold].at, &hold[nhold].a, &hold[nhold].v) != 3) return 2; nhold++; }
         else if (!strcmp(argv[a], "--tour")) { if (sscanf(argv[++a], "%u:%d:%d:%x:%u:%d", &t.from, &tour.speed, &tour.row, &t.at, &t.off, &tour.first) < 5 || tour.speed < 1 || tour.row < 1) return 2; }
         else if (!strcmp(argv[a], "--extra")) gen_extra = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--state")) { state.at = (uint32_t)strtoul(argv[++a], &te, 10); state.file = te + 1; }
+        else if (!strcmp(argv[a], "--load")) { back.at = (uint32_t)strtoul(argv[++a], &te, 10); back.file = te + 1; }
+        else if (!strcmp(argv[a], "--reach")) { if (sscanf(argv[++a], "%dx%d", &reach_w, &reach_h) != 2) return 2; }
         else if (!strcmp(argv[a], "--mech")) mech = atoi(argv[++a]);
         else if (!strcmp(argv[a], "--torso")) {               /* two sticks: FROM:KEY:LENGTH,... for the torso */
             const char *s = argv[++a];
@@ -239,6 +248,10 @@ int main(int argc, char **argv)
     for (i = 0; i < frames; i++) {
         static int16_t s[4096];
         int k;
+        const char *wrong = NULL;
+        if (i == back.at) { back.at = ~0u; wrong = state_load(back.file, "test", GEN_LAYOUT, gen_state); i = gen_frame_no; }
+        if (i == state.at) { state.at = ~0u; wrong = state_save(state.file, "test", GEN_LAYOUT, gen_state); }
+        if (wrong) { fprintf(stderr, "state: %s\n", wrong); return 1; }
         sample_frame(i);
         gen_pad[0] = 0;
         for (k = 0; k < nin; k++) if (i >= in[k].from && i < in[k].to) gen_pad[0] |= in[k].b;
@@ -250,6 +263,10 @@ int main(int argc, char **argv)
         if (tfile && i == tfrom) { gen_trace = fopen(tfile, "w"); gen_interp_only = true; }
         if (tfile && i == tto) { fclose(gen_trace); gen_trace = NULL; gen_interp_only = false; }
         scene_mech(mech);
+        if (reach_w) {
+            SceneWhere w;
+            if (scene_now(&w)) scene_reach(w.cam_x + 160 - reach_w / 2, w.cam_y + 112 - reach_h / 2, reach_w, reach_h);
+        }
         gen_pad[1] = 0;
         if (scene_twin(twin)) {
             gen_pad[1] = gen_pad[0] & 15;

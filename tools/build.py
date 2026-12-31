@@ -96,7 +96,7 @@ def genesis_jobs():
            '-I' + os.path.join(TP, 'nuked-opn2'), '-I' + os.path.join(TP, 'z80')]
     o = os.path.join(B, 'obj', 'genesis')
     jobs = []
-    for s in ('genesis/machine', 'genesis/vdp', 'genesis/sound', 'genesis/interp', 'genesis/scene', 'host/view'):
+    for s in ('genesis/machine', 'genesis/vdp', 'genesis/sound', 'genesis/interp', 'genesis/scene', 'host/view', 'host/state'):
         jobs.append((os.path.join(ROOT, 'src', s + '.c'), os.path.join(o, os.path.basename(s) + '.o'), ['-O2'] + WARN + inc))
     for s in (os.path.join(TP, 'musashi', 'm68kcpu.c'), os.path.join(TP, 'musashi', 'softfloat', 'softfloat.c'),
               os.path.join(ops, 'm68kops.c'), os.path.join(TP, 'nuked-opn2', 'ym3438.c'),
@@ -161,7 +161,7 @@ def synth_jobs():
         jobs.append((f, os.path.join(o, 'sc55', rel + '.o'), cxx + sc))
     jobs.append((os.path.join(SC55, 'backend', 'sha', 'sha224-256.c'), os.path.join(o, 'sc55', 'sha224-256.o'), ['-O2', '-w']))
     jobs.append((os.path.join(ROOT, 'src', 'dos', 'synth.cpp'), os.path.join(B, 'obj', 'dos', 'synth.o'),
-                 ['-O2', '-std=c++23', '-Wall', '-Wextra', '-I' + MT32, '-isystem', os.path.join(TP, 'tsf')] + sc))
+                 ['-O2', '-std=c++23', '-Wall', '-Wextra', '-I' + os.path.join(ROOT, 'src', 'host'), '-I' + MT32, '-isystem', os.path.join(TP, 'tsf')] + sc))
     return jobs
 
 
@@ -184,7 +184,7 @@ def dos_game(game, path):
     inc = ['-I' + os.path.join(ROOT, 'src', 'dos'), '-I' + os.path.join(ROOT, 'src', 'host')]
     o = os.path.join(B, 'obj', game)
     jobs = [(s, os.path.join(o, os.path.basename(s)[:-2] + '.o'), ['-O2', '-w'] + inc) for s in sorted(glob.glob(os.path.join(gen, '*.c')))]
-    for s in ('dos/x86', 'dos/rec', 'dos/pc', 'dos/vga', 'dos/files', 'dos/sound', 'dos/dat', 'dos/film', 'dos/scene', 'host/view'):
+    for s in ('dos/x86', 'dos/rec', 'dos/pc', 'dos/vga', 'dos/files', 'dos/sound', 'dos/dat', 'dos/film', 'dos/scene', 'host/view', 'host/state'):
         jobs.append((os.path.join(ROOT, 'src', s + '.c'), os.path.join(B, 'obj', 'dos', os.path.basename(s) + '.o'),
                      ['-O2', '-Wno-unused-parameter'] + WARN + inc))
     return jobs + synth_jobs(), inc

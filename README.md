@@ -3,7 +3,7 @@
 A project to play *BattleTech* as a native 64-bit Windows program, and as a native program of the PS Vita, by recompiling the
 original game.
 
-**Version 1.2.** Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been
+**Version 1.3.** Every campaign starts and the ending is reached in scripted tests; a complete playthrough by hand has not been
 reported yet, so reports are welcome.
 
 | Made from | Checked by | SHA-1 |
@@ -40,7 +40,7 @@ For a console that runs homebrew (HENkaku or later), with VitaShell. The picture
 
 | Package | Folder | File |
 |---|---|---|
-| `BattleTech-v1.2-PSVita-nodata.vpk` | `ux0:data/BattleTech` | the cartridge image (`.bin`, `.md` or `.gen`) |
+| `BattleTech-v1.3-PSVita-nodata.vpk` | `ux0:data/BattleTech` | the cartridge image (`.bin`, `.md` or `.gen`) |
 
 The panel with the settings and the buttons, which can all be changed, is on Select. More: [`docs/30-vita.md`](docs/30-vita.md).
 The packages were tested on a console with scripted runs; nobody has reported a complete playthrough by hand yet.
@@ -64,6 +64,7 @@ where its file is.
 | Game controller | direction pad or left stick; X, A, B are A, B, C; LB, Y, RB are X, Y, Z; Menu is Start (can be changed) |
 | Alt+Enter, P | full screen, pause |
 | F1, or View on a controller | panel: settings, and on its second page (Tab) the keys and buttons; the game waits meanwhile |
+| F5, F11 | quick save and quick load: the game goes on from that very moment, also after a new start. Five slots, chosen in the F1 panel (first two rows; with a controller and on the PS Vita both are done there). The files are `*.quick` beside the program; they contain parts of the game, so keep them to yourself. A new version of the program may refuse older ones |
 | F6, F7 | widescreen; smooth motion between the game's ticks |
 | mouse wheel, Ctrl with + - 0 | zoom |
 | F8 | CRT filter: off, scanlines, full tube |
@@ -76,6 +77,7 @@ where its file is.
 ## Documents
 
 * The widescreen picture and smooth motion: [`docs/10-scene.md`](docs/10-scene.md)
+* Quicksaves: [`docs/40-quicksaves.md`](docs/40-quicksaves.md)
 * The PS Vita version: [`docs/30-vita.md`](docs/30-vita.md)
 
 ## Licence

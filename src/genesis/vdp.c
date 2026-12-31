@@ -207,7 +207,12 @@ void vdp_write(uint32_t a, uint32_t v, int size)
 /* ------------------------------------------------------------------ the picture */
 #define PRI 0x80
 uint32_t vdp_over[VDP_H][VDP_W];
-uint32_t vdp_over_sprites;
+uint32_t vdp_over_sprites, vdp_over_text;
+/* the sprite number k, whose size and link are sz: does it belong to vdp_over? text: did all before it? */
+static bool over_sprite(uint32_t k, uint32_t sz, uint32_t at, bool text)
+{
+    return k < vdp_over_sprites || (vdp_over_text && text && !(sz & 0xf00) && at >= vdp_over_text && at <= (vdp_over_text | 0x7ff));
+}
 static uint8_t over_ls[VDP_W];               /* 1: the sprite's pixel is one of these */
 static uint8_t lb[2][VDP_W + 32], ls[VDP_W];
 static bool any_over;                        /* something of this line belongs to vdp_over */
@@ -270,7 +275,7 @@ static void window(int line, int width)
 
 static void sprites(int line, int width)
 {
-    bool h40 = width == 320, masked = false, seen = false;
+    bool h40 = width == 320, masked = false, seen = false, over = true;
     uint32_t sat = (uint32_t)(vdp_reg[5] & (h40 ? 0x7e : 0x7f)) << 9, n = 0, k;
     int count = 0, cells = 0, maxs = h40 ? 20 : 16;
     memset(ls, 0, sizeof ls);
@@ -280,6 +285,7 @@ static void sprites(int line, int width)
         int y = (int)(VRAM16(e) & 0x3ff) - 128, x = (int)(VRAM16(e + 6) & 0x1ff);
         uint32_t sz = VRAM16(e + 2), at = VRAM16(e + 4);
         int h = (int)(sz >> 8 & 3) + 1, w = (int)(sz >> 10 & 3) + 1;
+        over = over_sprite(k, sz, at, over);
         if (line >= y && line < y + h * 8) {
             int c;
             uint32_t row = (uint32_t)(line - y);
@@ -294,7 +300,7 @@ static void sprites(int line, int width)
                 if (masked || px <= -8 || px >= width) continue;
                 vdp_tile(t, (at & 0xe800) | ((at + (uint32_t)(cx * h) + (row >> 3)) & 0x7ff), row & 7);
                 for (i = 0; i < 8; i++)
-                    if (px + i >= 0 && px + i < width && (t[i] & 15) && !(ls[px + i] & 15)) { ls[px + i] = t[i]; if (k < vdp_over_sprites) { over_ls[px + i] = 1; any_over = true; } }
+                    if (px + i >= 0 && px + i < width && (t[i] & 15) && !(ls[px + i] & 15)) { ls[px + i] = t[i]; if (over) { over_ls[px + i] = 1; any_over = true; } }
             }
         }
         n = sz & 0x7f;
@@ -311,8 +317,9 @@ static bool over_here(int line, int width)
     uint32_t k, n = 0;
     if ((vdp_reg[18] & 0x80) ? line >= vp : line < vp) return true;
     if ((vdp_reg[17] & 0x80) ? hp < width : hp > 0) return true;
-    for (k = 0; k < vdp_over_sprites && k < 80; k++) {
+    for (k = 0; k < 80; k++) {
         const uint32_t e = sat + n * 8, sz = VRAM16(e + 2);
+        if (!over_sprite(k, sz, VRAM16(e + 4), true)) break;
         const int y = (int)(VRAM16(e) & 0x3ff) - 128;
         if (line >= y && line < y + ((int)(sz >> 8 & 3) + 1) * 8) return true;
         if (!(n = sz & 0x7f)) break;
@@ -407,6 +414,16 @@ void vdp_back(void)
     memcpy(rgb, kept.rgb, sizeof rgb);
     addr = kept.addr; code = kept.code; second = kept.second; fill_wait = kept.fill_wait;
     vdp_vint = kept.vint; vdp_hint = kept.hint; dma_until = kept.dma_until;
+}
+
+void vdp_state(State *s)
+{
+    int i;
+    state_mem(s, vdp_vram, sizeof vdp_vram);
+    STATE(s, vdp_cram); STATE(s, vdp_vsram); STATE(s, vdp_reg); STATE(s, vdp_vint); STATE(s, vdp_hint);
+    STATE(s, addr); STATE(s, code); STATE(s, second); STATE(s, fill_wait); STATE(s, in_vblank);
+    STATE(s, hcount); STATE(s, dma_until); STATE(s, vdp_pic_w); STATE(s, vdp_pic_h); STATE(s, vdp_over_sprites); STATE(s, vdp_over_text);
+    for (i = 0; i < 64; i++) color(i);
 }
 
 void vdp_all(void) { int y; const bool was = vdp_only_over; vdp_only_over = false; for (y = 0; y < vdp_pic_h; y++) draw(y); vdp_only_over = was; }

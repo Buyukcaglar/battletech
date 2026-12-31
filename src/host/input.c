@@ -97,6 +97,7 @@ bool input_load(const char *n, int v)
     if (strncmp(n, "key_", 4) && strncmp(n, "pad_", 4)) return false;
     for (i = 0; i < ACT_COUNT; i++)
         if (!strcmp(n + 4, name[i])) {
+            if (n[0] == 'k' && input_reserved(v)) return true;               /* it has another use now: the default stays */
             if (n[0] == 'k') bind[i].key = v > 0 && v < SDL_SCANCODE_COUNT ? v : NONE;
             else bind[i].pad = (v >= 0 && v < SDL_GAMEPAD_BUTTON_COUNT) || (v >= AXIS && v < AXIS + 2 * SDL_GAMEPAD_AXIS_COUNT) ? v : NONE;
             return true;
@@ -210,7 +211,7 @@ int input_waiting(void) { return waiting; }
 
 bool input_reserved(int key)
 {
-    return key == SDL_SCANCODE_F1 || (key >= SDL_SCANCODE_F6 && key <= SDL_SCANCODE_F10) || key == SDL_SCANCODE_P ||
+    return key == SDL_SCANCODE_F1 || key == SDL_SCANCODE_F5 || key == SDL_SCANCODE_F11 || (key >= SDL_SCANCODE_F6 && key <= SDL_SCANCODE_F10) || key == SDL_SCANCODE_P ||
            key == SDL_SCANCODE_LGUI || key == SDL_SCANCODE_RGUI || key == SDL_SCANCODE_PRINTSCREEN;
 }
 

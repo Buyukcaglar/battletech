@@ -33,6 +33,8 @@ Settings, passwords and options the games write are kept in the same folder, so 
 | right stick up and down | zoom |
 | Select | the panel: settings; R turns to the buttons, which can all be changed. The touch screen works there, too |
 
+Quicksaves: the first two rows of the panel. Left and right choose one of five slots, Cross saves or loads.
+
 What is in the panel on Windows is there: widescreen, smooth motion, CRT filter (scanlines, full tube), picture shape, integer
 scaling, zoom, who plays the Sound Canvas, About. Full screen is not, as there is no window. A second controller (PlayStation TV)
 is the second player's. Roland music: put the ROMs or a SoundFont into the folder `roms` in the game's folder.
@@ -58,6 +60,9 @@ is the second player's. Roland music: put the ROMs or a SoundFont into the folde
 * **Genesis sound**: a core of the console is too slow for Nuked-OPN2 (measured), which works clock by clock. So `sound.c` splits the chip: the part
   the games can read (timers, busy) stays exact beside the game (`opn2_split.c`), and what is written goes, with its time, to a
   thread that makes the sound with ymfm (`fm_fast.cpp`).
+* **Sound device**: the console opens it at 48,000 Hz at most and refuses the Genesis' 53,267 (0x80260008), so SDL converts. Versions up to 1.0
+  (BattleTech 1.2) were silent for that reason; the count of gaps did not show it, as it counts the queue only. `log.txt` now has a line
+  `sound: ... played at ...` or `NO SOUND`: look at it in every test.
 * **DOS**: what made it seven times as fast is in the shared code, so Windows has it, too; see "Speed" in `20-dos.md`. The AdLib
   has a thread, as the Genesis' chip (`fm_thread` in `src/dos/sound.c`). So has Roland music, below the drawing: the game never
   waits for it. The game must not wait for `LOCK_DRAW` in every frame, as drawing holds it for a third of the time.

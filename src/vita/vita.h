@@ -12,6 +12,7 @@ void vita_start(const char *data);                  /* clocks, folders, the work
 void vita_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));      /* DATA/log.txt, begun anew at each start */
 void vita_awake(void);                              /* once a picture: the console must not go to sleep in a mission without input */
 uint64_t vita_us(void);
+void vita_date(int64_t unix_time, int out[5]);        /* year, month, day, hour, minute, by the console's clock; SDL's are wrong */
 /* what the last second was like, into the log (with the word "stats" in args.txt) */
 extern bool vita_stats;
 void vita_count(int what, uint64_t us);

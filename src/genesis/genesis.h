@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include "cpu.h"
 #include "pad.h"
+#include "state.h"
 
 /* time: M.cyc counts 68000 clocks; a line is 3420 master clocks, the 68000's clock is a seventh of the master's */
 #define MCLK_LINE 3420
@@ -33,6 +34,8 @@ extern bool gen_sound_wait;              /* gen_audio waits until the sound of a
 int gen_audio(int16_t *out, int max);                /* takes up to max stereo samples made since the last call */
 int gen_misses(const uint32_t **addr);               /* addresses the interpreter had to run */
 uint32_t gen_state_hash(void);
+enum { GEN_LAYOUT = 2 };                 /* of gen_state; another number when any part of it changes */
+void gen_state(State *s);                /* between two frames: saves or loads all of the machine (state.h) */
 extern void (*gen_on_vblank)(void);      /* called when the picture is complete, before the game's interrupt */
 extern FILE *gen_trace;                  /* calls and video transfers are written here (with gen_interp_only) */
 
@@ -70,13 +73,16 @@ void vdp_tile(uint8_t *out, uint32_t cell, uint32_t row);    /* eight pixels: pr
 uint32_t vdp_rgb(int color);
 uint32_t vdp_rgb_lum(int lum, int color); /* lum 0: in shadow, 1: normal, 2: highlighted */
 extern uint32_t vdp_over_sprites;        /* so many sprites, the first ones, belong to vdp_over, too */
+extern uint32_t vdp_over_text;           /* not 0: and those right behind them, of 8x8 pixels, whose attributes are these or higher (to the end of the tiles) */
 extern uint32_t vdp_over[VDP_H][VDP_W];  /* the window alone (the plane that does not scroll); 0: not there */
 
 extern bool vdp_only_over;               /* the picture itself is not wanted now, only vdp_over */
+void vdp_state(State *s);
 void vdp_all(void);                      /* then it was: the whole picture as the memory is now */
 
 /* ---- sound.c */
 void snd_reset(void);
+void snd_state(State *s);
 void snd_sync(int64_t cyc);              /* runs the Z80 and the sound chips up to this time */
 void snd_z80_int(bool on);
 void snd_bus(bool request, bool reset);
