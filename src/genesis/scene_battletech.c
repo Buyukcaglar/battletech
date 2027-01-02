@@ -504,9 +504,12 @@ static uint32_t mech_list(int m)
     return lists[m];
 }
 
+enum { BANK = 0x1b51d2, BANK_COUNT = 35 };              /* the driver's samples: sound.c plays on what is cut off */
 void scene_mech(int n)
 {
     static int is;
+    snd_bank = BANK;
+    snd_bank_count = BANK_COUNT;
     if (RW(TWO_PLAYERS) || n < 0 || n > scene_mechs) n = 0;
     if (n == is) return;
     if (!is) memcpy(own, g_rom + OWN, sizeof own);
@@ -533,7 +536,14 @@ enum { STORE = 0xff14ae, STORED = 250, WAKE = 0x005d9e, SLEEP = 0x010390, SLEEP_
  * Stand-by: the enemies' minds are run by THINK, which leaves out those whose word +80 is not 0; THOUGHT is where it returns to.
  * An enemy further than the game lets one live does not think, so it neither walks nor fires, as if it were not there yet. */
 enum { NEAR = 0x00369e, NEAR_SHOT = 64, THINK = 0x01ece0, THOUGHT = 0x00ff12, RESTS = 0x5342 };
-const uint32_t scene_hooks[SCENE_HOOKS] = {WAKE, SLEEP, NEAR, THINK, THOUGHT};
+/* ---- a voice beside the other sounds
+ * All sounds are sequences of the GEMS driver, and the voices and many effects in them are samples, of which the console plays
+ * one at a time. So the game makes room for a voice (0x00e650): it stops all that sounds (STOP_ALL, called from VOICE_STOPS)
+ * and sets a count at GAG, and as long as that runs the sounds the game asks for in a tick are dropped when they are sent
+ * (SEND, which returns to SENT). With scene_voices the stop is left out and SEND sees no count after a voice; sound.c plays a
+ * sample on that a newer one cuts off. Another voice still waits for the count. */
+enum { STOP_ALL = 0x001f1c, VOICE_STOPS = 0x00e666, SEND = 0x00e5f8, SENT = 0x00fa04, GAG = 0xffcb32 };
+const uint32_t scene_hooks[SCENE_HOOKS] = {WAKE, SLEEP, NEAR, THINK, THOUGHT, STOP_ALL, SEND, SENT};
 
 static struct { int x, y, w, h; } reach;
 void scene_reach(int x, int y, int w, int h) { reach.x = x; reach.y = y; reach.w = w; reach.h = h; }
@@ -580,7 +590,22 @@ static void wake(uint32_t which)
 
 void scene_hook(uint32_t pc)
 {
+    static bool voice;
+    static uint16_t gag;
     int i;
+    if (pc == STOP_ALL) {
+        if (scene_voices && (RL(M.a[7]) & 0xffffffu) == VOICE_STOPS) { voice = true; M.pc = RL(M.a[7]); M.a[7] += 4; }
+        return;
+    }
+    if (pc == SEND) {
+        if (!RW(GAG)) voice = false;
+        else if (scene_voices && voice) { gag = RW(GAG); WW(GAG, 0); }
+        return;
+    }
+    if (pc == SENT) {
+        if (gag) { WW(GAG, gag); gag = 0; }
+        return;
+    }
     if (pc == THOUGHT) {                                 /* whatever happened meanwhile */
         for (i = 0; i < PLACES; i++) if (RW(ENEMIES2 + (uint32_t)i * 0x140 + 80) == RESTS) WW(ENEMIES2 + (uint32_t)i * 0x140 + 80, 0);
         return;

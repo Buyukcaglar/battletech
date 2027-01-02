@@ -50,6 +50,19 @@ of the picture, and once put a piece of the mech into that layer while a text ra
   With a wider reach the answer is also "near" within 64 pixels of the shown part. Without the wide view the states are the same.
 - **The end of a mission.** The loop of a mission is left at 0x00fb98 and the picture fades out until 0x00fc72, still with the
   world on it. `leaves()` keeps the scene through that, else the last second showed the console's small picture.
+- **Mixed sounds** (`scene_voices` here and `snd_tails` in `sound.c`, "Mixed sounds" in F1; on from the start). All sounds are
+  sequences of the GEMS driver (its program is loaded from 0x000484, the banks are named at 0x00e5b4), and the 20 voices and
+  many effects in them are samples: the console plays one sample at a time, a new one ends the one before. So the game makes
+  room for a voice (0x00e650): it stops everything (command 0x16, by 0x001f1c) and for a count at 0xffcb32, a second or more,
+  drops every sound it would send (0x00e5f8). Here the stop is left out and the sending sees no count after a voice; another
+  voice still waits. And `sound.c` plays the rest of a sample that a newer one cut off, beside the chip: the newest stays the
+  chip's. A start is seen when the Z80 reads a sample's 12 bytes in the bank (0x1b51d2, 35 of them), the place by the bytes
+  written to the chip since, the speed by their times (a byte every N output samples for rate N, slower when the Z80 is busy:
+  6,200 to 7,600 a second were measured for rate 7), the level from the chip's arithmetic (a byte, 9 bits, times 3, in one of
+  24 clocks: in a test the same sample had a peak of 5,587 here and 5,828 from the chip). Off, states and sound are those of
+  the version before, bit for bit; on, a fight of 3,500 frames with a voice in it differed in one of 35 states (the count), and
+  the second of the voice had a level of 2,374 against 1,945 (RMS), without clipping. Not saved in a quicksave: what still played on
+  is silent after a load.
 - **Slowdown.** A tick has two halves, each ended by a wait for the vertical blank: the picture (one frame) and the movement of
   all (two), so 20 ticks a second. With many enemies the console's processor needed a frame more, and the whole game became
   slower. `scene_working` tells when a half is in the last frame it may take; then the recompiled code gets four times the

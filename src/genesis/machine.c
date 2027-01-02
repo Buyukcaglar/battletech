@@ -13,7 +13,7 @@ M68K M;
 uint8_t g_rom[ROM_SPACE + 4], g_ram[0x10000 + 4];
 uint16_t gen_pad[2];
 bool gen_interp_only;
-bool scene_standby;
+bool scene_standby, scene_voices;
 uint32_t gen_frame_no;
 void (*gen_on_vblank)(void);
 
@@ -229,7 +229,8 @@ void gen_frame(void)
         }
         if (stopped) { M.cyc = M.ev; continue; }
         pc = M.pc & 0xffffffu;
-        if (pc == scene_hooks[0] || pc == scene_hooks[1] || pc == scene_hooks[2] || pc == scene_hooks[3] || pc == scene_hooks[4]) { scene_hook(pc); pc = M.pc & 0xffffffu; }
+        if (pc == scene_hooks[0] || pc == scene_hooks[1] || pc == scene_hooks[2] || pc == scene_hooks[3] || pc == scene_hooks[4] ||
+            pc == scene_hooks[5] || pc == scene_hooks[6] || pc == scene_hooks[7]) { scene_hook(pc); pc = M.pc & 0xffffffu; }
         r = pc < ROM_SPACE && !(pc & 1) ? region_at[pc >> 1] : 0;
         if (r && !force_interp && !gen_interp_only) {
             (*rt_regions[r - 1].fn)();

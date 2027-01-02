@@ -48,20 +48,20 @@ static char base[1024];
 static void ini_path(char *p, size_t n, const char *ext) { snprintf(p, n, "%s%s%s", base, game_id, ext); }
 
 int mach_canvas;
-bool mach_slow, mach_twin, mach_far;
+bool mach_slow, mach_twin, mach_far, mach_voices = true;
 int mach_mech;
 static bool start_full;
 static int scale = 3, slot = 1;
 static void settings(bool save)
 {
     char p[1200];
-    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, mach_far, slot, scale};
+    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, mach_voices, mach_far, slot, scale};
     ini_path(p, sizeof p, ".ini");
     mach_twin = input_stick == STICK_BOTH;
     if (save) { options_save(p, &o); return; }
     input_both = mach_mechs() > 0;
     options_load(p, &o);
-    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; mach_far = o.far_on; slot = o.slot; scale = o.scale;
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; mach_far = o.far_on; mach_voices = o.voices; slot = o.slot; scale = o.scale;
     mach_twin = input_stick == STICK_BOTH;
 }
 
@@ -77,7 +77,7 @@ static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_SAVE, ROW_LOAD, ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_FAR, ROW_MECH, ROW_RESTART, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
+enum { ROW_SAVE, ROW_LOAD, ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_VOICES, ROW_FAR, ROW_MECH, ROW_RESTART, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
 static bool about_wanted;
 
@@ -131,13 +131,13 @@ static void help_controls(void)
     note_panel(game_title, 1, rows, bind_rows, chosen, about);
 }
 
-/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW, ROW_FAR and ROW_MECH for BattleTech, ROW_RESTART for the console's games, and a console has no windows; the next rows move up */
+/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW, ROW_VOICES, ROW_FAR and ROW_MECH for BattleTech, ROW_RESTART for the console's games, and a console has no windows; the next rows move up */
 static bool hidden(int row)
 {
 #ifdef __vita__
     if (row == ROW_FULL) return true;
 #endif
-    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows()) || ((row == ROW_MECH || row == ROW_FAR) && !mach_mechs()) ||
+    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows()) || ((row == ROW_MECH || row == ROW_FAR || row == ROW_VOICES) && !mach_mechs()) ||
            (row == ROW_RESTART && !mach_restart(false));
 }
 static int place_of(int row) { int i, n = 0; for (i = 0; i < row; i++) n += !hidden(i); return n; }
@@ -221,6 +221,7 @@ static void help(void)
         "Borderless, at the size of the desktop.",
         "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program.",
         "On, the game becomes slower with many enemies around,\nas on a real Genesis. Off, it keeps its speed.",
+        "On, a voice no longer silences the other sounds, and a\nsound that a newer one cuts off plays to its end.",
         "In a wider picture you see enemies the console's screen\ndid not show. Stand by: they wait until you are near.",
         "",
         "Starts the game anew. What is not saved is lost.",
@@ -243,6 +244,7 @@ static void help(void)
         {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
         {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Console slowdown", NULL, NOTE_SWITCH, mach_slow, false, NULL, false},
+        {NULL, "Mixed sounds", NULL, NOTE_SWITCH, mach_voices, false, NULL, false},
         {NULL, "Far enemies", mach_far ? "Attack" : "Stand by", NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Your mech", mech[mach_mech], NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Restart the game", NULL, NOTE_DO, false, false, NULL, false},
@@ -335,6 +337,10 @@ static void change(int which, int dir)
         help();
         break;
     }
+    case ROW_VOICES:
+        mach_voices = !mach_voices;
+        help();
+        break;
     case ROW_FAR:
         mach_far = !mach_far;
         help();

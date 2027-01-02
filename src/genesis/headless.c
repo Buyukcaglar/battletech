@@ -187,6 +187,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--frames")) frames = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--every")) every = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--hash")) hash = (uint32_t)atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--voices")) scene_voices = snd_tails = true;
         else if (!strcmp(argv[a], "--reset")) reset_at = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--shots")) shots = argv[++a];
         else if (!strcmp(argv[a], "--wav")) wav = argv[++a];

@@ -83,6 +83,9 @@ void vdp_all(void);                      /* then it was: the whole picture as th
 
 /* ---- sound.c */
 void snd_reset(void);
+extern uint32_t snd_bank;                /* sound.c: a GEMS driver's table of samples, and how many; set by the game's scene file */
+extern int snd_bank_count;
+extern bool snd_tails;                   /* a sample that a newer one cuts off plays on */
 void snd_state(State *s);
 void snd_sync(int64_t cyc);              /* runs the Z80 and the sound chips up to this time */
 void snd_z80_int(bool on);

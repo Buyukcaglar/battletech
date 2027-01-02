@@ -77,6 +77,7 @@ bool mach_frame(uint16_t p0, uint16_t p1)
     gen_extra = scene_slows && !mach_slow ? 3 * 488 : 0;    /* four times as fast, where it is needed */
     scene_mech(mach_mech);
     scene_standby = !mach_far;
+    scene_voices = snd_tails = mach_voices;
     if (view_place(&x, &y, &w, &h)) scene_reach(x, y, w, h);
     else if (!scene_busy() || !(view_opt.wide || view_opt.smooth || view_opt.zoom)) scene_reach(0, 0, 0, 0);      /* it stays for the moment after a quick load */
     if (scene_twin(mach_twin)) {                            /* the first pad has the torso and the buttons, the second one the legs */

@@ -33,6 +33,7 @@ void options_load(const char *path, Options *o)
         else if (!strcmp(key, "canvas")) o->canvas = SDL_clamp(v, 0, 2);
         else if (!strcmp(key, "slow")) o->slow = v != 0;
         else if (!strcmp(key, "mech")) o->mech = SDL_clamp(v, 0, 6);
+        else if (!strcmp(key, "voices")) o->voices = v != 0;
         else if (!strcmp(key, "far")) o->far_on = v != 0;
         else if (!strcmp(key, "slot")) o->slot = SDL_clamp(v, 1, SLOTS);
         else if (!strcmp(key, "scale")) o->scale = SDL_clamp(v, SCALE_MIN, SCALE_MAX);
@@ -44,8 +45,8 @@ bool options_save(const char *path, const Options *o)
 {
     FILE *f = fopen(path, "w");
     if (!f) return false;
-    fprintf(f, "crt=%d\ntv_shape=%d\ninteger=%d\nwide=%d\nsmooth=%d\nzoom=%d\nfull=%d\ncanvas=%d\nslow=%d\nmech=%d\nfar=%d\nslot=%d\nscale=%d\n", o->video.crt, o->video.tv_shape,
-            o->video.integer, o->view.wide, o->view.smooth, o->view.zoom, o->full, o->canvas, o->slow, o->mech, o->far_on, o->slot, o->scale);
+    fprintf(f, "crt=%d\ntv_shape=%d\ninteger=%d\nwide=%d\nsmooth=%d\nzoom=%d\nfull=%d\ncanvas=%d\nslow=%d\nmech=%d\nvoices=%d\nfar=%d\nslot=%d\nscale=%d\n", o->video.crt, o->video.tv_shape,
+            o->video.integer, o->view.wide, o->view.smooth, o->view.zoom, o->full, o->canvas, o->slow, o->mech, o->voices, o->far_on, o->slot, o->scale);
     input_save(f);
     return fclose(f) == 0;
 }

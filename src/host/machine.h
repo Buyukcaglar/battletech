@@ -21,6 +21,7 @@ extern int mach_canvas;                         /* Options.canvas, set before th
 extern bool mach_slow;                          /* Options.slow */
 bool mach_slows(void);                          /* the console was too slow for the game at times: Options.slow counts */
 extern int mach_mech;                           /* Options.mech */
+extern bool mach_voices;                        /* Options.voices */
 extern bool mach_far;                           /* Options.far */
 bool mach_restart(bool now);                    /* can the game be started anew without leaving the program? now: do it, between two frames */
 extern bool mach_twin;                          /* pad 0 has PAD_TORSO bits */
