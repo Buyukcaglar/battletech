@@ -21,6 +21,8 @@ extern int mach_canvas;                         /* Options.canvas, set before th
 extern bool mach_slow;                          /* Options.slow */
 bool mach_slows(void);                          /* the console was too slow for the game at times: Options.slow counts */
 extern int mach_mech;                           /* Options.mech */
+extern bool mach_far;                           /* Options.far */
+bool mach_restart(bool now);                    /* can the game be started anew without leaving the program? now: do it, between two frames */
 extern bool mach_twin;                          /* pad 0 has PAD_TORSO bits */
 int mach_mechs(void);                           /* how many other mechs there are; 0: not this game, and no torso either */
 const char *mach_start(const char *path, const char *base);     /* path: the user's (NULL: none), base: beside the program;

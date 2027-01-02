@@ -7,7 +7,7 @@ const bool scene_exists = false;
 bool scene_now(SceneWhere *w) { (void)w; return false; }
 void scene_frame(void) {}
 void scene_reach(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
-const uint32_t scene_hooks[2] = {1, 1};
+const uint32_t scene_hooks[SCENE_HOOKS] = {1, 1, 1, 1, 1};
 void scene_hook(uint32_t pc) { (void)pc; }
 void scene_state(State *s) { (void)s; }
 const bool scene_slows = false;

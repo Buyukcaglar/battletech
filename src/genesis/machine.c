@@ -13,6 +13,7 @@ M68K M;
 uint8_t g_rom[ROM_SPACE + 4], g_ram[0x10000 + 4];
 uint16_t gen_pad[2];
 bool gen_interp_only;
+bool scene_standby;
 uint32_t gen_frame_no;
 void (*gen_on_vblank)(void);
 
@@ -228,7 +229,7 @@ void gen_frame(void)
         }
         if (stopped) { M.cyc = M.ev; continue; }
         pc = M.pc & 0xffffffu;
-        if (pc == scene_hooks[0] || pc == scene_hooks[1]) { scene_hook(pc); pc = M.pc & 0xffffffu; }
+        if (pc == scene_hooks[0] || pc == scene_hooks[1] || pc == scene_hooks[2] || pc == scene_hooks[3] || pc == scene_hooks[4]) { scene_hook(pc); pc = M.pc & 0xffffffu; }
         r = pc < ROM_SPACE && !(pc & 1) ? region_at[pc >> 1] : 0;
         if (r && !force_interp && !gen_interp_only) {
             (*rt_regions[r - 1].fn)();
@@ -314,6 +315,25 @@ void gen_state(State *s)
     snd_state(s);
     scene_state(s);
     if (!state_saving(s)) scene_age++;
+}
+
+/* the console's reset button, and more: the memory is empty, too, so that the game begins as at the first start */
+void gen_reset(void)
+{
+    memset(&M, 0, sizeof M);
+    memset(g_ram, 0, sizeof g_ram);
+    M.s = 1;
+    M.ipl = 7;
+    force_interp = stopped = frame_done = false;
+    frame_mclk = next_event = gen_held = 0;
+    line = half = 0;
+    memset(pad_data, 0, sizeof pad_data); memset(pad_ctrl, 0, sizeof pad_ctrl); memset(pad_phase, 0, sizeof pad_phase); memset(pad_time, 0, sizeof pad_time);
+    busreq = false; reset = true;
+    vdp_reset();
+    snd_reset();
+    M.a[7] = RL(0);
+    M.pc = RL(4);
+    scene_age++;
 }
 
 bool gen_init(const uint8_t *rom, size_t size)

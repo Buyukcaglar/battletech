@@ -39,6 +39,17 @@ of the picture, and once put a piece of the mech into that layer while a text ra
   It has 20 places for living enemies, and six stay free for its own; so at the widest zoom some of a crowded map still sleep.
   Those that rise out of the ground near the player do so as before. Not with two players. Without the wide view nothing changes:
   29 states of 2,900 frames are the same.
+- **Far enemies stand by** (`scene_standby`, "Far enemies" in F1; on from the start). Awake in all of the picture, the enemies also
+  fought from there, which made the missions harder than on the console (issue 7 of the public repository). The loop of the
+  enemies' thinking (0x01ece0, for the 20 places) skips one whose word +80 is not 0: at its entry those further than 100 pixels
+  beyond the console's screen get a mark there, and at its return (0x00ff12) the mark is taken away. So they are drawn and can
+  be hit, but do not move or fire until the player is near. Measured on the first map: far enemies moved in 758 of 1,967 steps
+  before, in 4 of 1,876 with it; near ones as before.
+- **Shots in all of the picture.** The game ends a flying shot that is more than 96 pixels (128 below) beyond its screen
+  (0x00369e, D0 x, D1 y, answer in D2), so in a wide picture missiles vanished in flight and turrets fired nothing visible.
+  With a wider reach the answer is also "near" within 64 pixels of the shown part. Without the wide view the states are the same.
+- **The end of a mission.** The loop of a mission is left at 0x00fb98 and the picture fades out until 0x00fc72, still with the
+  world on it. `leaves()` keeps the scene through that, else the last second showed the console's small picture.
 - **Slowdown.** A tick has two halves, each ended by a wait for the vertical blank: the picture (one frame) and the movement of
   all (two), so 20 ticks a second. With many enemies the console's processor needed a frame more, and the whole game became
   slower. `scene_working` tells when a half is in the last frame it may take; then the recompiled code gets four times the
@@ -53,8 +64,13 @@ of the picture, and once put a piece of the mech into that layer while a text ra
   player and the enemies. The list and the tables of pictures are written anew behind the cartridge's end (2 MB of 4), because
   the player's mech has more frames and other colours; the player's list is led there. With the own mech nothing is changed.
   The game draws the player's body 4 pixels lower than an enemy's and moves only an enemy's legs with the sway; the copied pictures
-  make up for both. The speed is the enemy's: measured for all five, a copy goes 7, 4, 8, 3 and 6
-  pixels in every tick, and the enemy twice that in every second one.
+  make up for both. The speed is the enemy's: measured for the first five, a copy goes 7, 4, 8, 3 and 6
+  pixels in every tick, and the enemy twice that in every second one. The sixth (Thunder) is in no mission's table: the code at
+  0x00b99a brings it into the last mission from the list at 0x08c822. Its tables are made again at every quick load, since the
+  quicksave has a place for five. The panel names them as the SNES version of the game does, in the order of the missions;
+  `mech=` in the ini file stays the number in the cartridge (1 Stormcrow, 2 Wasp, 3 Marauder, 4 Wolverine, 5 Uller, 6 Thunder).
+- Restart (`gen_reset`, "Restart the game" in F1): processor, memory, video and sound as at the first start; a game restarted
+  after 700 frames had the same 24 states as one started fresh.
 - The game's own zoom (half size, when two players part) is handled in the code but was not seen in a test.
 
 ## Checks

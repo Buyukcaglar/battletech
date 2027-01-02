@@ -12,7 +12,9 @@
  *                      y (+4) are at ADDR, or where the pointer at OFFSET of the object at ADDR points; FIRST: the row to begin with
  *                      [--hold FROM:ADDR:WORD]   writes the word before every frame (up to 4 times)
  *                      [--mech N]   BattleTech: the player has the enemy's mech N
+ *                      [--ram EVERY:DIR]   the RAM every so many frames, as DIR/FRAME.ram
  *                      [--reach WxH]  enemies live in so much of the world around the screen
+ *                      [--standby]    of those, the ones beyond the game's own screen do nothing
  *                      [--torso FROM:KEY:LENGTH,...]   BattleTech: two sticks, these keys for the torso, --input's for the legs
  *                      [--state FRAME:FILE]   a quicksave when so many frames are done
  *                      [--load FRAME:FILE]   loads one then; the frames count on from where it was made
@@ -160,7 +162,7 @@ static void tour_frame(void)
 int main(int argc, char **argv)
 {
     const char *shots = NULL, *wav = NULL, *misses = NULL;
-    uint32_t frames = 600, every = 60, hash = 0, i;
+    uint32_t frames = 600, every = 60, hash = 0, reset_at = 0, i;
     FILE *f, *fw = NULL;
     uint8_t *rom;
     long n;
@@ -169,7 +171,8 @@ int main(int argc, char **argv)
     uint32_t tfrom = 0, tto = 0, dat = 0;
     uint32_t steps_at = 0;
     char *steps_dir = NULL;
-    char *te, *tfile = NULL, *dfile = NULL;
+    char *te, *tfile = NULL, *dfile = NULL, *ram_dir = NULL;
+    uint32_t ram_every = 0;
     struct { uint32_t at, a, v; } poke[16];
     struct { uint32_t at, a, v; } hold[4];
     struct { uint32_t from, to; uint16_t b; } to[64];
@@ -179,10 +182,12 @@ int main(int argc, char **argv)
     if (argc < 2) { fprintf(stderr, "usage: %s ROM [options]\n", argv[0]); return 2; }
     for (a = 2; a < argc; a++) {
         if (!strcmp(argv[a], "--interp")) gen_interp_only = true;
+        else if (!strcmp(argv[a], "--standby")) scene_standby = true;
         else if (a + 1 >= argc) return 2;
         else if (!strcmp(argv[a], "--frames")) frames = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--every")) every = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--hash")) hash = (uint32_t)atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--reset")) reset_at = (uint32_t)atoi(argv[++a]);
         else if (!strcmp(argv[a], "--shots")) shots = argv[++a];
         else if (!strcmp(argv[a], "--wav")) wav = argv[++a];
         else if (!strcmp(argv[a], "--misses")) misses = argv[++a];
@@ -204,6 +209,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--load")) { back.at = (uint32_t)strtoul(argv[++a], &te, 10); back.file = te + 1; }
         else if (!strcmp(argv[a], "--reach")) { if (sscanf(argv[++a], "%dx%d", &reach_w, &reach_h) != 2) return 2; }
         else if (!strcmp(argv[a], "--mech")) mech = atoi(argv[++a]);
+        else if (!strcmp(argv[a], "--ram")) { ram_every = (uint32_t)strtoul(argv[++a], &te, 10); ram_dir = te + 1; if (!ram_every) return 2; }
         else if (!strcmp(argv[a], "--torso")) {               /* two sticks: FROM:KEY:LENGTH,... for the torso */
             const char *s = argv[++a];
             for (twin = true; s && *s && nto < 64; s = strchr(s, ','), s += s != NULL) {
@@ -273,6 +279,7 @@ int main(int argc, char **argv)
             gen_pad[0] &= (uint16_t)~15u;
             for (k = 0; k < nto; k++) if (i >= to[k].from && i < to[k].to) gen_pad[0] |= to[k].b;
         }
+        if (reset_at && gen_frame_no == reset_at) gen_reset();
         gen_frame();
         if (getenv("TICKS") && gen_frame_no % 60 == 0) { static unsigned o; fprintf(stderr, "%u:%u ", gen_frame_no, scene_late - o); o = scene_late; }
         if (steps_dir) steps(gen_frame_no == steps_at ? steps_dir : NULL);
@@ -283,6 +290,11 @@ int main(int argc, char **argv)
             fwrite(vdp_vsram, 2, 64, f);
             fwrite(vdp_reg, 1, 32, f);
             fclose(f);
+        }
+        if (ram_dir && gen_frame_no % ram_every == 0) {
+            char p[512];
+            snprintf(p, sizeof p, "%s/%06u.ram", ram_dir, gen_frame_no);
+            if ((f = fopen(p, "wb"))) { fwrite(g_ram, 1, 0x10000, f); fclose(f); }
         }
         while ((k = gen_audio(s, 2048)) > 0) { if (fw) fwrite(s, 4, (size_t)k, fw); total += (uint32_t)k; }
         if (shots && gen_frame_no % every == 0) shot(shots);

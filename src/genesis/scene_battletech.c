@@ -12,6 +12,7 @@
  * The game zooms by itself, to half the size (SHIFT 1), with other tiles and pictures; here all is in its pixels. */
 #include "genesis.h"
 #include "scene.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -35,9 +36,22 @@ enum {
 
 static uint32_t loop_sp;
 
-void scene_frame(void) {}
-
 static bool shown(void) { return vdp_pic_w == 320 && (vdp_reg[1] & 0x40); }
+
+/* A mission is over: the main loop was left at LEVEL_END, and until LEFT the world fades out, as it stands. */
+enum { LEFT = 0x00fc72 };
+static bool leaves(void)
+{
+    const uint32_t pc = M.pc & 0xffffffu;
+    uint32_t from;
+    if (!loop_sp || !shown()) return false;
+    if (pc >= LEVEL_END && pc < LEFT) return true;
+    if (M.a[7] >= loop_sp) return false;
+    from = RL(loop_sp - 4) & 0xffffffu;
+    return from > LEVEL_END && from <= LEFT;
+}
+
+void scene_frame(void) {}
 
 /* the main loop is somewhere in its tick: its own code, or a routine it called */
 bool scene_busy(void)
@@ -51,6 +65,7 @@ bool scene_busy(void)
             in = from >= LEVEL && from < LEVEL_END && !(from > PAUSE && from <= PAUSE_END);
         }
     }
+    in = in || leaves();
     if (!in) vdp_over_sprites = vdp_over_text = 0;
     return in;
 }
@@ -89,7 +104,7 @@ bool scene_now(SceneWhere *w)
     uint32_t pc = M.pc & 0xffffffu, s = RW(SHIFT) & 1;
     if (!shown()) return false;
     if (pc >= LOOP && pc <= LOOP_END) loop_sp = M.a[7];
-    else {
+    else if (!leaves()) {
         const uint32_t at = fades_in();
         if (!at) return false;
         if ((RL(at + 24) & 0xffffffu) == BEGUN) loop_sp = at + 28;
@@ -356,9 +371,11 @@ bool scene_twin(bool on)
  * The game draws the player's body and arms 4 pixels lower than an enemy's (0x01cbee), and only an enemy's legs go with the
  * sway of its body (0x01cfcc; mirrored in the directions 1 to 3). Both are in the copies, else a mech is too short.
  * Weapons, ammunition and armour stay the player's; size, reach and speed are the mech's own. */
-enum { OWN = 0x08d014, MISSIONS = 0x006f6a, SPACE = 0x200000, SPACE_EACH = 0x60000 };
-const int scene_mechs = 5;
+enum { OWN = 0x08d014, MISSIONS = 0x006f6a, SPACE = 0x200000, SPACE_EACH = 0x60000, MECHS = 6,
+       THUNDER = 0x08c822, THUNDER_MISSION = 4, SPACE_LAST = 0x20000 };     /* the sixth comes in the last mission, by the code at 0x00b99a */
+const int scene_mechs = MECHS;
 
+static int count;                       /* the pictures copied for the mech that is being made */
 static uint32_t fill, fill_end;          /* the next free byte behind the cartridge; each mech has a place of its own */
 static void put(uint32_t v, int size) { while (size--) g_rom[fill++] = (uint8_t)(v >> size * 8); }
 
@@ -379,10 +396,8 @@ static uint32_t sway(uint32_t from, uint32_t dir, uint32_t step) { return RW(fie
 static uint32_t recoloured(uint32_t pic, const uint8_t *to, int dx, int dy)
 {
     static struct { uint32_t from, at; int dx, dy; } done[600];
-    static int count;
     const bool flip = (int32_t)pic < 0;
     uint32_t from = flip ? 0u - pic : pic, n, size, at, i;
-    if (fill == fill_end - SPACE_EACH) count = 0;
     for (i = 0; i < (uint32_t)count; i++) if (done[i].from == from && done[i].dx == dx && done[i].dy == dy) return flip ? 0u - done[i].at : done[i].at;
     if (from >= rt_rom_size) return pic;
     n = RL(from);
@@ -414,17 +429,19 @@ static uint32_t make_mech(int m)
     static const uint16_t first[5] = {0, 0xaaa, 0x888, 0x444, 0x000}, grey[8] = {0xeee, 0xccc, 0xaaa, 0x888, 0x666, 0x444, 0x222, 0x000};
     enum { BODY, RIGHT, LEFT, LEGS, UP = -4 };
     static const uint16_t as_is[] = {0x142, 0x184, 0x186, 0x188, 0x18e, 0x252, 0x25e};
-    const uint32_t from = RL(RL(MISSIONS + (uint32_t)m * 4) + 0x2a);
+    const uint32_t from = m < 5 ? RL(RL(MISSIONS + (uint32_t)m * 4) + 0x2a) : THUNDER;
+    const uint16_t *const own_colours = colours[m < 5 ? m : THUNDER_MISSION];
     static uint32_t pics[4][128];
     static const int many[4] = {64, 16, 16, 128};
     uint32_t table[4], bob, dx, dy, guns, list, body, i, k;
     uint8_t to[16];
     fill = SPACE + (uint32_t)m * SPACE_EACH;
-    fill_end = fill + SPACE_EACH;
+    fill_end = fill + (m < 5 ? SPACE_EACH : SPACE_LAST);
+    count = 0;
     to[0] = 0;
     to[15] = 9;                                          /* a light: the red of the player's */
     for (i = 1; i < 15; i++) {
-        const uint16_t c = i < 5 ? first[i] : colours[m][(i - 5) % 5];
+        const uint16_t c = i < 5 ? first[i] : own_colours[(i - 5) % 5];
         const int light = ((c & 15) * 5 + (c >> 4 & 15) * 9 + (c >> 8 & 15) * 2) / 12;           /* a third lighter */
         int best = 0;
         for (k = 1; k < 8; k++) if (abs((grey[k] & 15) - light) < abs((grey[best] & 15) - light)) best = (int)k;
@@ -468,11 +485,12 @@ static uint32_t make_mech(int m)
         put(v, 4);
     }
     put(0, 4);
+    if (getenv("MECH_SIZE")) fprintf(stderr, "mech %d: %d pictures, 0x%x bytes of 0x%x\n", m, count, fill - (SPACE + (uint32_t)m * SPACE_EACH), fill_end - (SPACE + (uint32_t)m * SPACE_EACH));
     return list;
 }
 
 /* A mission goes on with the mech it began with, whatever is chosen meanwhile: what was made stays. */
-static uint32_t lists[5];
+static uint32_t lists[MECHS];
 static uint8_t own[12];                  /* what the cartridge has at OWN; all are made after that list */
 static uint32_t mech_list(int m)
 {
@@ -510,7 +528,12 @@ void scene_mech(int n)
  * the nearest are woken first, and when places become few, the furthest beyond the screen go back to the store. */
 enum { STORE = 0xff14ae, STORED = 250, WAKE = 0x005d9e, SLEEP = 0x010390, SLEEP_BOUNDS = 0x0103a4, PLACES = 20, SPARE = 6, FEW = 3,
        NEAR_WAKE = 32, NEAR_SLEEP = 100 };
-const uint32_t scene_hooks[2] = {WAKE, SLEEP};
+/* Shots and the like end when NEAR finds them more than 96 pixels beyond the screen (128 below): D0 x, D1 y, gives D2 not 0. In a
+ * wider picture they fly to 64 pixels beyond its edge.
+ * Stand-by: the enemies' minds are run by THINK, which leaves out those whose word +80 is not 0; THOUGHT is where it returns to.
+ * An enemy further than the game lets one live does not think, so it neither walks nor fires, as if it were not there yet. */
+enum { NEAR = 0x00369e, NEAR_SHOT = 64, THINK = 0x01ece0, THOUGHT = 0x00ff12, RESTS = 0x5342 };
+const uint32_t scene_hooks[SCENE_HOOKS] = {WAKE, SLEEP, NEAR, THINK, THOUGHT};
 
 static struct { int x, y, w, h; } reach;
 void scene_reach(int x, int y, int w, int h) { reach.x = x; reach.y = y; reach.w = w; reach.h = h; }
@@ -558,7 +581,27 @@ static void wake(uint32_t which)
 void scene_hook(uint32_t pc)
 {
     int i;
+    if (pc == THOUGHT) {                                 /* whatever happened meanwhile */
+        for (i = 0; i < PLACES; i++) if (RW(ENEMIES2 + (uint32_t)i * 0x140 + 80) == RESTS) WW(ENEMIES2 + (uint32_t)i * 0x140 + 80, 0);
+        return;
+    }
     if (!reach.w || RW(TWO_PLAYERS) || (RW(SHIFT) & 1)) return;
+    if (pc == NEAR) {
+        const int x = (int16_t)M.d[0], y = (int16_t)M.d[1], cx = (int16_t)RW(CAM_X), cy = (int16_t)RW(CAM_Y);
+        const bool in = (x >= cx - 96 && x <= cx + 320 + 96 && y >= cy - 96 && y <= cy + 212 + 128) || reached(x, y, NEAR_SHOT);
+        M.d[2] = (M.d[2] & 0xffff0000u) | !in;
+        M.pc = RL(M.a[7]);
+        M.a[7] += 4;
+        return;
+    }
+    if (pc == THINK) {
+        if (!scene_standby || (M.a[3] & 0xffffffu) != SECOND) return;
+        for (i = 0; i < PLACES; i++) {
+            const uint32_t o = ENEMIES2 + (uint32_t)i * 0x140;
+            if (RL(o + 162) && !RW(o + 80) && beyond((int16_t)RW(o + 52), (int16_t)RW(o + 56)) > NEAR_SLEEP) WW(o + 80, RESTS);
+        }
+        return;
+    }
     if (pc == WAKE) {
         int left = free_places() - SPARE, last = -1;
         while (left-- > 0) {                             /* the nearest that was not tried yet */
@@ -611,4 +654,5 @@ void scene_state(State *s)
         STATE(s, there);
         if (there) mech_list(m);
     }
+    if (!state_saving(s)) mech_list(5);                  /* the sixth came later, and the file has no place for it: always */
 }

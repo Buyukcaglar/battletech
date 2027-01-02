@@ -83,8 +83,10 @@ bool scene_twin(bool on);                /* legs and torso by two pads; true: no
 
 /* The part of the world that is shown, set before every frame (w 0: only the game's own picture): there, things have to live. */
 void scene_reach(int x, int y, int w, int h);
-extern const uint32_t scene_hooks[2];    /* two routines of the game: scene_hook is called when one begins (odd: none) */
+enum { SCENE_HOOKS = 5 };
+extern const uint32_t scene_hooks[SCENE_HOOKS];  /* places in the game's code: scene_hook is called when one is reached by a call or a return (odd: none) */
 void scene_hook(uint32_t pc);
+extern bool scene_standby;               /* enemies beyond the game's own screen are there, but do nothing until the player comes near */
 
 void scene_frame(void);                  /* after every frame, before anything is shown: the game's defaults we change */
 

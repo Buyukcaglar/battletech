@@ -27,6 +27,7 @@ extern uint16_t gen_pad[2];
 extern bool gen_interp_only;             /* run everything in the interpreter (a check of the generated code) */
 extern uint32_t gen_frame_no;
 bool gen_init(const uint8_t *rom, size_t size);      /* false: not the cartridge this program was made from */
+void gen_reset(void);                                /* between two frames: the game starts anew */
 void gen_frame(void);                                /* until the next picture is complete */
 #ifdef SOUND_THREAD
 extern bool gen_sound_wait;              /* gen_audio waits until the sound of all that ran is made */

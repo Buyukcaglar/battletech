@@ -47,4 +47,4 @@ never interrupted. 2026-12-25:
 - Real PS Vita, by the panel: BattleTech saves in 46 ms and loads in 86 ms, also after a new start, Desert Strike (DOS, a menu)
   0.2 and 0.5 s; 60 pictures a second before and after.
 - Without a quicksave nothing is different from the version before: states, pictures and sound of all six games.
-  (BattleTech with enemy mechs 2 to 5: pictures and sound; the tables lie elsewhere, so the states name other addresses.)
+  (BattleTech with enemy mechs 2 to 6: pictures and sound; the tables lie elsewhere, so the states name other addresses.)

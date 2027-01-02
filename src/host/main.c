@@ -48,20 +48,20 @@ static char base[1024];
 static void ini_path(char *p, size_t n, const char *ext) { snprintf(p, n, "%s%s%s", base, game_id, ext); }
 
 int mach_canvas;
-bool mach_slow, mach_twin;
+bool mach_slow, mach_twin, mach_far;
 int mach_mech;
 static bool start_full;
 static int scale = 3, slot = 1;
 static void settings(bool save)
 {
     char p[1200];
-    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, slot, scale};
+    Options o = {opt, view_opt, start_full, mach_canvas, mach_slow, mach_mech, mach_far, slot, scale};
     ini_path(p, sizeof p, ".ini");
     mach_twin = input_stick == STICK_BOTH;
     if (save) { options_save(p, &o); return; }
     input_both = mach_mechs() > 0;
     options_load(p, &o);
-    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; slot = o.slot; scale = o.scale;
+    opt = o.video; view_opt = o.view; start_full = o.full; mach_canvas = o.canvas; mach_slow = o.slow; mach_mech = o.mech; mach_far = o.far_on; slot = o.slot; scale = o.scale;
     mach_twin = input_stick == STICK_BOTH;
 }
 
@@ -77,7 +77,7 @@ static const char *zoom_text(void) { return zoom_name(view_opt.zoom); }
 
 static SDL_Window *win;
 
-enum { ROW_SAVE, ROW_LOAD, ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_MECH, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
+enum { ROW_SAVE, ROW_LOAD, ROW_WIDE, ROW_SMOOTH, ROW_CRT, ROW_SHAPE, ROW_INTEGER, ROW_ZOOM, ROW_FULL, ROW_CANVAS, ROW_SLOW, ROW_FAR, ROW_MECH, ROW_RESTART, ROW_ABOUT, ROW_COUNT };   /* the rows in the panel */
 static int chosen, page;
 static bool about_wanted;
 
@@ -131,13 +131,14 @@ static void help_controls(void)
     note_panel(game_title, 1, rows, bind_rows, chosen, about);
 }
 
-/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW and ROW_MECH for BattleTech, and a console has no windows; the next rows move up */
+/* ROW_CANVAS is only for games that know the Sound Canvas, ROW_SLOW, ROW_FAR and ROW_MECH for BattleTech, ROW_RESTART for the console's games, and a console has no windows; the next rows move up */
 static bool hidden(int row)
 {
 #ifdef __vita__
     if (row == ROW_FULL) return true;
 #endif
-    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows()) || (row == ROW_MECH && !mach_mechs());
+    return (row == ROW_CANVAS && !mach.roland) || (row == ROW_SLOW && !mach_slows()) || ((row == ROW_MECH || row == ROW_FAR) && !mach_mechs()) ||
+           (row == ROW_RESTART && !mach_restart(false));
 }
 static int place_of(int row) { int i, n = 0; for (i = 0; i < row; i++) n += !hidden(i); return n; }
 static int setting_rows(void) { return place_of(ROW_COUNT); }
@@ -199,6 +200,7 @@ static void quick(int what)
 
 static int row_at(int place) { int i; for (i = 0; i < ROW_COUNT; i++) if (!hidden(i) && !place--) return i; return ROW_ABOUT; }
 
+static bool restart_asked, restart_wanted;
 static void help(void)
 {
     static const char *const about[ROW_COUNT] = {
@@ -219,11 +221,14 @@ static void help(void)
         "Borderless, at the size of the desktop.",
         "Who plays when the game's sound card is the Sound\nCanvas. Counts from the next start of the program.",
         "On, the game becomes slower with many enemies around,\nas on a real Genesis. Off, it keeps its speed.",
+        "In a wider picture you see enemies the console's screen\ndid not show. Stand by: they wait until you are near.",
         "",
+        "Starts the game anew. What is not saved is lost.",
         "The version, the project's page and the licences."};
-    static const char *const mech[] = {"Your own", "Enemy 1", "Enemy 2", "Enemy 3", "Enemy 4", "Enemy 5"};
-    static const char *const kind[] = {"The mech of the game. The others are the enemies',\nwith your weapons and armour.", "Of middle size, and fast.", "Small, a little slower than your own.",
-        "The tallest and the fastest.", "Heavy, and the slowest.", "The smallest, and quick."};
+    /* by Options.mech: the number of the mission whose enemy it is, + 1; the last mission has two */
+    static const char *const mech[] = {"Madcat", "Stormcrow", "Wasp", "Marauder", "Wolverine", "Uller", "Thunder"};
+    static const char *const kind[] = {"Your own: the mech of the game. The others are\nthe enemies', with your weapons and armour.", "Of middle size, and fast.", "Small, a little slower than your own.",
+        "The tallest and the fastest.", "Heavy, and the slowest.", "The smallest, and quick.", "The last enemy of the game: heavy."};
     static const char *const canvas[] = {"ROMs, else SoundFont", "SoundFont", "ROMs only"};
     const bool world = scene_exists;
     NoteRow rows[] = {
@@ -238,7 +243,9 @@ static void help(void)
         {"Alt Enter", "Full screen", NULL, NOTE_SWITCH, full(), false, NULL, false},
         {NULL, "Sound Canvas by", canvas[mach_canvas], NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Console slowdown", NULL, NOTE_SWITCH, mach_slow, false, NULL, false},
+        {NULL, "Far enemies", mach_far ? "Attack" : "Stand by", NOTE_CHOICE, false, false, NULL, false},
         {NULL, "Your mech", mech[mach_mech], NOTE_CHOICE, false, false, NULL, false},
+        {NULL, "Restart the game", NULL, NOTE_DO, false, false, NULL, false},
         {NULL, "About", NULL, NOTE_DO, false, false, NULL, false}};
     char t[200];
     int i, on = row_at(chosen);
@@ -250,7 +257,8 @@ static void help(void)
         if (when) snprintf(t, sizeof t, "Saved on %s. Left and right: another slot.\n%s: %s", when, key, on == ROW_LOAD ? "go on from there." : "save the game here, in its place.");
         else snprintf(t, sizeof t, "Nothing is saved here yet. Left and right: another slot.%s%s%s", on == ROW_SAVE ? "\n" : "", on == ROW_SAVE ? key : "", on == ROW_SAVE ? ": save the game as it is now." : "");
     }
-    if (on == ROW_MECH) snprintf(t, sizeof t, mach_mech ? "%s Weapons and armour stay\nyours. For one player, from the next mission." : "%s", kind[mach_mech]);
+    if (on == ROW_MECH) snprintf(t, sizeof t, mach_mech ? "%s Weapons and armour stay yours.\nFor one player, from the next mission or a restart." : "%s", kind[mach_mech]);
+    if (on == ROW_RESTART && restart_asked) snprintf(t, sizeof t, "%s once more: the game starts anew.\nWhat is not saved is lost.", mach_console ? "Cross" : "Enter");
     if (on == ROW_SHAPE) snprintf(t, sizeof t, "Television: the proportions of %s.\nSquare: every pixel as wide as it is high.", mach.screen);
 #ifndef __vita__
     if (on == ROW_SMOOTH && world && screen_hz > 0 && screen_hz < 70)
@@ -274,6 +282,7 @@ static void change(int which, int dir)
     static const char *const none = "not in this game yet";
     char t[100];
     if (!page) chosen = place_of(which);
+    if (which != ROW_RESTART) restart_asked = false;
     switch (which) {
     case ROW_SAVE:
     case ROW_LOAD:                                          /* an arrow: another slot */
@@ -318,10 +327,25 @@ static void change(int which, int dir)
         mach_canvas = (mach_canvas + (dir < 0 ? 2 : 1)) % 3;
         help();
         break;
-    case ROW_MECH:
-        mach_mech = (mach_mech + (dir < 0 ? mach_mechs() : 1)) % (mach_mechs() + 1);
+    case ROW_MECH: {                                        /* in the order of the game's missions; Options.mech is the number in the cartridge */
+        static const int order[] = {0, 2, 1, 4, 3, 5, 6};
+        int i = 0, n = mach_mechs() + 1;
+        while (i < n && order[i] != mach_mech) i++;
+        mach_mech = order[(i + (dir < 0 ? n - 1 : 1)) % n];
         help();
         break;
+    }
+    case ROW_FAR:
+        mach_far = !mach_far;
+        help();
+        break;
+    case ROW_RESTART:                                       /* asked once more: a wrong key must not cost the game */
+        if (dir) return;
+        if (!restart_asked) { restart_asked = true; help(); return; }
+        restart_wanted = true;                              /* the main loop does it, between two frames */
+        restart_asked = false;
+        help();
+        return;
     case ROW_SLOW:
         mach_slow = !mach_slow;
         help();
@@ -366,6 +390,7 @@ static void step(int by)
 {
     int n = page ? bind_rows : setting_rows();
     chosen = (chosen + n + by) % n;
+    restart_asked = false;
     help();
 }
 
@@ -1068,6 +1093,7 @@ int main(int argc, char **argv)
                 else if (c == SDLK_P && !helping) { paused = !paused; note_show(paused ? "Paused" : NULL, 0); }
             }
         }
+        if (restart_wanted) { restart_wanted = false; if (mach_restart(true)) { panel(false); note_show("The game starts anew", 2.5); } }
         if (about_wanted) {
             about_wanted = false;
             about();
